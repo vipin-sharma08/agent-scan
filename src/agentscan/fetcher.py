@@ -2,6 +2,7 @@
 
 One declared user agent. robots.txt is obeyed. /cart and /checkout are never requested.
 At most one request per MIN_GAP_S seconds per host. 15 s timeout, 1 retry on network errors.
+On HTTP 429 we wait as long as Retry-After says (up to RATE_LIMIT_MAX_WAIT_S), then ask once more.
 Every response is cached in data/raw/<run_id>/<host>/ with its fetch time.
 """
 
@@ -42,6 +43,15 @@ def host_of(url: str) -> str:
     return urlsplit(url).netloc.lower()
 
 
+def retry_after_s(value: str | None) -> float:
+    """Seconds to wait from a Retry-After header. Missing, a date, or unreadable: the default."""
+    try:
+        wait = float((value or "").strip())
+    except ValueError:
+        return float(config.RATE_LIMIT_DEFAULT_WAIT_S)
+    return wait if wait >= 0 else float(config.RATE_LIMIT_DEFAULT_WAIT_S)
+
+
 def is_never_path(url: str) -> bool:
     path = urlsplit(url).path.lower()
     return any(path == p or path.startswith(p + "/") for p in config.NEVER_PATHS)
@@ -61,6 +71,8 @@ class Fetcher:
         self.gap_s = gap_s
         self.request_count = 0
         self._last: dict[str, float] = {}
+        self._not_before: dict[str, float] = {}  # set by a 429: no request to this host before then
+        self.sleep = time.sleep  # tests replace this
         self._locks: dict[str, threading.Lock] = {}
         self._guard = threading.Lock()
         self._robots: dict[str, tuple[Robots, Resp | None]] = {}
@@ -84,15 +96,21 @@ class Fetcher:
         with self._guard:
             return self._locks.setdefault(host, threading.Lock())
 
-    def _wait_turn(self, host: str, gap: float) -> None:
-        """Hold the host lock until the gap has passed. Caller must release it."""
+    def _wait_turn(self, host: str, gap: float) -> float:
+        """Hold the host lock until the gap (and any 429 wait) has passed. Caller must release it.
+
+        Returns the seconds slept because of a 429.
+        """
         lock = self._lock_for(host)
         lock.acquire()
+        now = time.monotonic()
         last = self._last.get(host)
-        if last is not None:
-            wait = gap - (time.monotonic() - last)
-            if wait > 0:
-                time.sleep(wait)
+        gap_until = last + gap if last is not None else now
+        rate_until = self._not_before.pop(host, now)
+        wait = max(gap_until, rate_until) - now
+        if wait > 0:
+            self.sleep(wait)
+        return max(0.0, rate_until - now)
 
     def _done(self, host: str) -> None:
         self._last[host] = time.monotonic()
@@ -153,10 +171,12 @@ class Fetcher:
             if delay:
                 gap = max(gap, delay)
 
-        attempts = config.RETRIES + 1
-        for attempt in range(attempts):
-            self._wait_turn(host, gap)
+        net_retries = config.RETRIES
+        rate_retries = config.RATE_LIMIT_RETRIES
+        while True:
+            resp.rate_limit_wait_s += self._wait_turn(host, gap)
             started = time.monotonic()
+            retry_429 = False
             try:
                 r = self._client.get(url)
                 self.request_count += 1
@@ -166,14 +186,27 @@ class Fetcher:
                 body = r.content[: config.MAX_BODY_BYTES]
                 resp.text = body.decode(r.encoding or "utf-8", errors="replace")
                 resp.error = None
+                if r.status_code == 429:
+                    # The store's speed limit. Wait as asked before the next request to this host.
+                    # A wait over the cap means we do not retry and do not hold up the scan.
+                    wait = retry_after_s(resp.headers.get("retry-after"))
+                    if wait <= config.RATE_LIMIT_MAX_WAIT_S:
+                        self._not_before[host] = time.monotonic() + wait
+                        retry_429 = rate_retries > 0
             except (httpx.TransportError, httpx.TimeoutException) as exc:
                 self.request_count += 1
                 resp.error = f"{type(exc).__name__}: {exc}"[:200]
             finally:
                 resp.elapsed_s = round(time.monotonic() - started, 2)
                 self._done(host)
-            if resp.error is None:
-                break
+            if resp.error is not None and net_retries > 0:
+                net_retries -= 1
+                continue
+            if retry_429:
+                rate_retries -= 1
+                continue
+            break
+        resp.rate_limit_wait_s = round(resp.rate_limit_wait_s, 2)
         if resp.error is None:
             vendor, reason = classify_block(resp.status, resp.headers, resp.text)
             resp.block_vendor, resp.block_reason = vendor, reason
@@ -200,6 +233,7 @@ class Fetcher:
             "fetched_at": resp.fetched_at,
             "error": resp.error,
             "block": resp.block_reason,
+            "rate_limit_wait_s": resp.rate_limit_wait_s,
             "file": file.name,
         }
         with (folder / "_index.jsonl").open("a", encoding="utf-8") as fh:
