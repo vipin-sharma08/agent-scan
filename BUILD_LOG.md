@@ -5,3 +5,12 @@
 - 2026-12-03: Checkout widget markers for check 8 are best guesses. Confirm in the hand check.
 - 2026-12-03: No API key. Phase 1 uses no model.
 - 2026-12-03: Real-store fixtures must be saved from the user's laptop. The build sandbox cannot reach store sites.
+- 2026-12-03: Tests written for the Phase 1 code (8 checks, robots.txt, fetcher safety, a full fake Shopify scan, report and agreement). Mutation check: breaking the never-path guard, robots longest match or the sold-out markup makes tests fail.
+- 2026-12-03: Robots tests first passed even with "last rule wins", because the longer rule came last. Added tests with the longer rule first.
+- 2026-12-03: pip install failed to build jstyleson (an extruct dependency) with an old setuptools. Updating pip and setuptools in the venv fixes it.
+- 2026-12-03: Shopify sent HTTP 429 after about 4 requests at 1 per 2 s (JSON body TOO_MANY_REQUESTS, retry-after 60, server cloudflare). It is Shopify's own speed limit, not Cloudflare refusing us. Now 1 request per 6 s, and on 429 we wait Retry-After (default 30 s, cap 90 s) and retry once.
+- 2026-12-03: Decided with the user: a 429 that lasts after the wait is blocked on the home page and unknown on every other page. A 429 on page 5 measures how many pages we asked for, not whether an agent can read the store.
+- 2026-12-03: store_a: the policy check read the whole page, and a menu price ("From Rs 1,590") passed as a shipping cost. The check now reads <main> or role=main when it holds 150+ characters.
+- 2026-12-03: store_c marks sold-out sizes with data-available="false" on radio inputs. Variants now count disabled, aria-disabled and data-available / data-availability / data-in-stock / data-instock. If every option states availability, check 5 passes even with nothing sold out.
+- 2026-12-03: Agreement dropped check 8 rows written as signal / no_signal (the words the report prints). It now accepts them as well as otp / no_otp.
+- 2026-12-03: Open, waiting on the user: store_b links only FAQs and Legal, so check 6 fails it (follow FAQ, Legal, Terms links?); a product check can pass on 1 judged page when 2 are unknown (require 2 judged pages?); listing cards on both Shopify stores show price but no stock or sizes, which fails check 7 (current rule kept).
