@@ -7,6 +7,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 from . import config
@@ -36,6 +37,33 @@ def load_rows(path: Path) -> list[StoreRow]:
                 )
             )
     return rows
+
+
+MARKETPLACES = ("amazon.", "flipkart.", "myntra.", "nykaa.", "ajio.", "meesho.", "tatacliq.", "instagram.",
+                "facebook.", "linkedin.", "crunchbase.", "tracxn.")
+
+
+def check_rows(rows: list[StoreRow]) -> list[str]:
+    """Problems that would waste a run. Empty list means the list is fine to scan."""
+    problems, domains, brands = [], {}, {}
+    for r in rows:
+        parts = urlsplit(r.url)
+        host = parts.netloc.lower().removeprefix("www.")
+        if parts.scheme not in ("http", "https") or not host:
+            problems.append(f"{r.brand}: url must start with https:// ({r.url})")
+            continue
+        if any(m in host for m in MARKETPLACES):
+            problems.append(f"{r.brand}: {host} is a marketplace or profile, not the brand's own store")
+        if parts.path.strip("/") or parts.query:
+            problems.append(f"{r.brand}: use the home page, not {r.url}")
+        if host in domains:
+            problems.append(f"{r.brand}: same site as {domains[host]} ({host})")
+        domains.setdefault(host, r.brand)
+        key = r.brand.lower()
+        if key in brands:
+            problems.append(f"{r.brand}: brand listed twice")
+        brands.setdefault(key, r.brand)
+    return problems
 
 
 def file_sha(path: Path) -> str:

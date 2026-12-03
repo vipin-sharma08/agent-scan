@@ -4,6 +4,7 @@ Job application project (GTM Engineer Intern, General Machines). Full spec: sect
 agentscan checks what a plain AI agent (no browser, no JS) can read on an online store. 9 checks, see src/agentscan/checks.py.
 
 ## Status (3 Dec 2026)
+- On main (PR 1 merged). `preflight` checks the store list; `scan` refuses a bad one.
 - Phase 1 code is tested: tests/test_checks.py, test_pipeline.py, test_fixes.py, test_real_fixtures.py (skips until fixtures are copied in).
 - Fixed from real-store runs (see BUILD_LOG.md): Shopify 429 (1 req per 6 s, wait Retry-After, retry once; lasting 429 = blocked on home, unknown elsewhere), policy check reads <main>, variant stock attributes (data-available etc.), agreement accepts signal / no_signal.
 - README.md has Windows and Mac steps, every command, the hand check and privacy.
@@ -22,11 +23,12 @@ agentscan checks what a plain AI agent (no browser, no JS) can read on an online
 - Their stance is "measured, not marketed": no store is named or ranked in public. Keep the public report anonymous and claim only what held in 2 of 3 runs.
 
 ## Next (on the user's laptop only; the cloud must not request real stores)
-1. `agentscan save-fixtures <url> store_a` (and store_b, store_c). Hand-check each manifest "expected", then `pytest`.
-2. `agentscan scan data/pilot.csv` 3 times, at least 1 hour apart.
-3. Fill out/handcheck.csv, then `agentscan agreement data/pilot.csv`. Gate 90% overall, 80% per check.
-4. `agentscan drafts data/pilot.csv --polish`, then read and edit every draft by hand.
-0. (Before 1) `agentscan leads data/private/articles` to build the list from saved funding articles.
+1. `agentscan leads data/private/articles` to build the list from saved funding articles.
+2. `agentscan preflight data/pilot.csv` until it shows no problem.
+3. `agentscan save-fixtures <url> store_a` (and store_b, store_c). Hand-check each manifest "expected", then `pytest`.
+4. `agentscan scan data/pilot.csv` 3 times, at least 1 hour apart.
+5. Fill out/handcheck.csv, then `agentscan agreement data/pilot.csv`. Gate 90% overall, 80% per check.
+6. `agentscan drafts data/pilot.csv --polish`, then read and edit every draft by hand.
 Then show: results table, agreement table, 3 surprises, seconds per store.
 
 ## Rules

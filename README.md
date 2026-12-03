@@ -89,6 +89,14 @@ agentscan scan data/pilot.csv --force
 
 `--force` runs even if the last run was under an hour ago. The run is saved but left out of the results. Other options: `--workers 5` (stores in parallel; each store still gets 1 request per 6 s), `--no-cache` (do not keep raw HTML in data/raw/), `--out out`.
 
+**preflight**: check the store list, the hour between runs and the keys before a scan. Makes no request to any store.
+
+```
+agentscan preflight data/pilot.csv
+```
+
+It names rows that would waste a run: a URL without https://, a marketplace or social page instead of the brand's own store, a deep link instead of the home page, the same site twice, the same brand twice. `scan` refuses a list with these problems. It also warns when the list changed after the first run, because new stores then get fewer than 3 runs.
+
 **report**: rebuild the results from every saved run. `scan` does this for you at the end.
 
 ```
@@ -133,6 +141,8 @@ With `--polish`, Claude Sonnet 5.5 rewrites each draft so it reads less like a t
 ```
 agentscan leads data/private/articles
 ```
+
+If an article's first line is its link, that link goes into `source_url`. Articles about the same brand are merged into one row. The file has the same columns as `data/pilot.csv`.
 
 Jev decides which articles are leads (an Indian D2C brand with its own store raised a round; kept at p 0.6 or more). Claude Haiku 5.5 pulls brand, site, category, round, amount and date as typed JSON, and never guesses a site. Writes `data/private/leads.csv` (gitignored). Check every row, add missing sites, then copy the ones you want into `data/pilot.csv`.
 

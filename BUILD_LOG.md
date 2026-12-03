@@ -24,3 +24,7 @@
 - 2026-12-03: Added Claude and Jev, each where it fits. Rule: a model never decides a check result, because results must repeat and pass a hand check. Claude writes; Jev decides yes or no with a probability.
 - 2026-12-03: `agentscan leads`: Jev (noul) picks articles about an Indian D2C brand raising a round; only those go to Claude Haiku 5.5, which returns typed fields with structured outputs. Jev first means Claude never reads the rejects.
 - 2026-12-03: `agentscan drafts --polish`: Claude Sonnet 5.5 rewrites a draft (low effort, server-side refusal fallback on). Rules reject any new number, link or name; then Jev checks the meaning (adds a claim, p must be 0.2 or less). Any failure keeps the rule draft. Tested with fake clients; no key is used in the cloud. Mutants caught: Jev guard off, number rule off, lead filter off.
+- 2026-12-03: Before the pilot: `agentscan preflight`, and `scan` refuses a store list with a bad URL, a marketplace page, a deep link or a duplicate. A bad row found after 3 hours of runs costs a day.
+- 2026-12-03: `leads` now writes pilot.csv columns, keeps the article link from the first line, merges articles about the same brand, and skips one article on an API error instead of stopping. A bad key still stops it at once. `drafts --polish` keeps the rule draft on any Claude or Jev error.
+- 2026-12-03: History check before going public: no keys, no real store names, no private files ever committed. Commit metadata shows two author emails; that is git's normal behaviour and only rewriting history removes it.
+

@@ -19,7 +19,7 @@ from .report import (
     write_handcheck,
     write_results_csv,
 )
-from .runs import file_sha, gap_ok, load_rows, load_runs, new_run_id, save_run
+from .runs import check_rows, file_sha, gap_ok, load_rows, load_runs, new_run_id, save_run
 from .scan import base_of, scan_all, scan_store
 
 for _stream in (sys.stdout, sys.stderr):  # Windows consoles: print ₹ without crashing
@@ -76,6 +76,12 @@ def scan(
 ) -> None:
     """One run over every store in the CSV. Do 3 runs, at least an hour apart."""
     rows = load_rows(csv_path)
+    problems = check_rows(rows)
+    if problems:
+        print("Fix the store list first (agentscan preflight shows the same):")
+        for line in problems:
+            print("  " + line)
+        raise typer.Exit(1)
     if only:
         wanted = {o.lower() for o in only}
         rows = [r for r in rows if r.brand.lower() in wanted]
@@ -114,6 +120,37 @@ def scan(
     path = save_run(out, run)
     print(f"Saved run to {path}" + ("" if ok else " (forced, left out of results)"))
     _write_outputs(csv_path, out, beta=set(), include_forced=False)
+
+
+@app.command()
+def preflight(
+    csv_path: Path = typer.Argument(Path("data/pilot.csv")),
+    out: Path = typer.Option(Path("out")),
+) -> None:
+    """Check the store list, the run gap and the API keys before a scan. Makes no request."""
+    import os
+
+    rows = load_rows(csv_path)
+    problems = check_rows(rows)
+    print(f"{len(rows)} stores in {csv_path}")
+    for line in problems:
+        print("  PROBLEM " + line)
+    ok, since = gap_ok(out, csv_path.stem)
+    runs = load_runs(out, csv_path.stem)
+    print(f"{len(runs)} of {config.RUNS_PER_STORE} runs saved. "
+          + ("Next run can start now." if ok else f"Last run started {since / 60:.0f} min ago; wait for the hour."))
+    shas = {r.get("csv_sha") for r in runs if r.get("csv_sha")}
+    if shas and file_sha(csv_path) not in shas:
+        print("  NOTE the list changed since the saved runs. Stores added now get fewer than 3 runs.")
+    per_store = 13 * config.MIN_GAP_S  # about 13 requests a store, 1 per MIN_GAP_S
+    waves = -(-len(rows) // config.WORKERS) if rows else 0
+    print(f"Expected time per run: about {waves * per_store / 60:.0f} min ({config.WORKERS} stores at a time).")
+    print(f"Agent: {config.USER_AGENT}")
+    print("Claude: " + ("ANTHROPIC_API_KEY set" if os.environ.get("ANTHROPIC_API_KEY") else
+                        "no ANTHROPIC_API_KEY (fine if you ran `ant auth login`)"))
+    print("Jev: " + ("TYPESAFE_API_KEY set" if os.environ.get("TYPESAFE_API_KEY") else "no TYPESAFE_API_KEY"))
+    if problems:
+        raise typer.Exit(1)
 
 
 @app.command()
