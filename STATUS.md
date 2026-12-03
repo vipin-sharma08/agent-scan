@@ -50,3 +50,25 @@ Stage 5 scan schedule, running. Stages 0 to 3 are done. Stage 2 bug fixes landed
 | 06:25 | deep run 3 |
 Runs of the same list stay at least 61 minutes apart. Lists never overlap in time when they
 share a store, so the deep list never runs while the leads list is running.
+
+## Stopped at Stage 8C (4 Dec 2026)
+Usage limit reached mid-run. Nothing was left half-written: the last commit is clean.
+
+Where Stage 8C stands:
+- Chrome is connected (one browser, one tab). Brand 05 /collections/all was opened twice.
+- Both times the tab ended on /collections/all?filter.v.availability=1. The site keeps an
+  "In stock" filter from the earlier visit, so the rendered page is not the page a plain
+  agent would get. Any count read from it would be biased.
+- Next person (or next run) should clear that filter first, then read the rendered product
+  cards and compare with the raw-HTML line already in pilot run 1:
+  "0 of 8 product cards show price and stock or sizes in the raw HTML (8 show a price,
+  0 show stock or sizes)".
+- out/rendered_vs_raw.csv has not been written. No rows, not even partial ones.
+
+Still to do after that: Stage 7 (deep pass on the top 20), Stage 8B and 8D, Stage 9
+(hand check and agreement), the openers run, README, and the morning brief.
+
+Open question for the user: the scan schedule in this file assumed work would continue
+through the night. It did not. Pilot runs 2 and 3 and leads runs 2 and 3 have not all run,
+so no check has three runs yet and the 2-of-3 majority rule cannot be applied to anything.
+Do not quote any check result as final until that is fixed.
