@@ -49,3 +49,34 @@
 - 2026-12-04: Stage 4 lead list: 40 Indian D2C stores, from 22 Entrackr weekly funding reports between Dec 2025 and Nov 2026. Target was 60 and the floor was 40. Each row was checked by fetching the home page: it must answer, carry storefront markup, and name the brand in its title or host. That check caught four wrong rows, two of them parked domain-for-sale pages that my first pass accepted because they carry the words "buy now". Two more were the right name and the wrong company (a US cannabis shop, a school); both dropped.
 - 2026-12-04: Could not confirm a storefront for 9 candidates. One of them answers, but its raw HTML holds no product or cart markup at all, which is the very thing we measure; I left it out rather than guess, and it is worth a look by hand.
 - 2026-12-04: Leads run 1 started before the 429 fallthrough fix, so its check 7 column uses the old rule. Runs 2 and 3 use the new one, so the 2-of-3 majority follows the new rule.
+
+## 4 Dec 2026: lead sourcing moved to the Mindcase connector
+
+The hand-built data/leads.csv is replaced as the source of record by the Mindcase
+`india-funding` dataset. Three agents, all free (price_per_record 0):
+- `india-funding/rounds` - every round: month, stage, amount USD, investors, lead investors.
+- `india-funding/companies` - every funded company: website, sector, sub-sector, status,
+  total raised, first and last round. This is the one with the website, so it is the lead list.
+- `india-funding/founders` - founders with LinkedIn. Not used yet. It would answer stage 8D
+  without touching LinkedIn, but it is personal data, so it stays out of the repo.
+
+Why this is better than the hand list: it is sourced, it carries the amount and the investors,
+and it does not need a regex to guess whether a site is a storefront.
+
+Two things it corrects in the hand list:
+- One brand I had dropped was real: I had two wrong domains for it and Mindcase has the right
+  one. The row was real; my domain was not.
+- A second brand I could not confirm has a known domain in Mindcase.
+
+Domain mismatches between Mindcase and what pilot/leads run 1 actually scanned. Any
+per-store result on the left was measured against a different host, so it does not transfer:
+- Brand 05: Mindcase a Brand 05 domain, we scanned the Brand 05 store
+- Brand 02: Mindcase a second Brand 02 domain, we scanned the Brand 02 store
+- Lead store L1: Mindcase an L1 domain, we scanned the L1 store
+These need a hand check before any of those stores goes in an email.
+
+### The limit that matters for a daily feed
+Round dates are month-level (`2026-11`). The dataset carries no day. So "funded today"
+cannot be read off the round date. The honest daily run is `addedSince: <last run date>`
+on `india-funding/rounds`, which returns only rows added since then. Save the run date
+each time and pass it next time. Nothing in the Notion rows invents a day.

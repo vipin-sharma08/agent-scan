@@ -24,3 +24,4 @@ out/*
 
 # Real-store test fixtures can hold reviewer names. Read them, then remove this line to commit.
 tests/fixtures/real/
+data/mindcase_ecom.csv
