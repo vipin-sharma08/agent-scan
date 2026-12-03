@@ -114,13 +114,38 @@ agentscan agreement data/pilot.csv --handcheck out/handcheck.csv
 
 Writes `out/agreement.md`.
 
-**drafts**: write cold email drafts from the saved runs, one per store with something to fix. Rules, no model. Nothing is sent.
+**drafts**: write cold email drafts from the saved runs, one per store with something to fix. Rules first. Nothing is sent.
 
 ```
 agentscan drafts data/pilot.csv
+agentscan drafts data/pilot.csv --polish
 ```
 
 Writes `out/pilot_drafts.md` and `out/pilot_drafts.csv`. A draft only uses findings that held in 2 of 3 runs, at most 2 of them, with the evidence next to it. Product facts and the listing page come first, because that is where agents fail most often (CartTrace-100k). Fill in `{first_name}` and `{sender}`, check each claim against the evidence, then send it yourself.
+
+With `--polish`, Claude Sonnet 5.5 rewrites each draft so it reads less like a template. The rewrite is used only if it passes two checks, else the rule draft stays and the `polished` column says why:
+
+1. Rules: no new number, link, domain or brand-style name, no em dash, exactly one question, `{first_name}` and `{sender}` kept, at most 20% longer.
+2. Jev: the chance that the rewrite states something about the store that the findings do not is 0.2 or less.
+
+**leads**: build a store list from funding articles. Nothing is fetched: save each article as a `.txt` file in `data/private/articles/` first.
+
+```
+agentscan leads data/private/articles
+```
+
+Jev decides which articles are leads (an Indian D2C brand with its own store raised a round; kept at p 0.6 or more). Claude Haiku 5.5 pulls brand, site, category, round, amount and date as typed JSON, and never guesses a site. Writes `data/private/leads.csv` (gitignored). Check every row, add missing sites, then copy the ones you want into `data/pilot.csv`.
+
+### Claude and Jev keys
+
+Scans, checks, the report and the agreement never use a model. They must give the same answer every time and be checkable by hand. Only `leads` and `drafts --polish` call an API. Install the extra and set keys on your laptop, never in the repo:
+
+```
+pip install -e .[ai]
+ant auth login            # or set ANTHROPIC_API_KEY
+```
+
+Windows: `$env:TYPESAFE_API_KEY = "..."`. Mac: `export TYPESAFE_API_KEY=...`. Without the Jev key, `leads` keeps every article and `--polish` keeps the rule drafts.
 
 **save-fixtures**: save the exact pages our agent received from one store, as test fixtures. Use store_a, store_b, store_c as names, never the brand.
 

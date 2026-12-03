@@ -1,7 +1,9 @@
-"""Turn scan results into cold email drafts. Rules, not a model. Nothing is ever sent.
+"""Turn scan results into cold email drafts. Rules first, Claude rewrite optional. Nothing is ever sent.
 
 Each draft uses only findings that held in 2 of 3 runs (the final result), names the page
-it came from, and asks for one thing. You read, edit and send every draft yourself.
+it came from, and asks for one thing. With --polish, Claude rewrites the wording, and the rewrite
+is used only if it adds no number, link or name (rules) and no claim (Jev). You read, edit and
+send every draft yourself.
 """
 
 from __future__ import annotations
@@ -98,7 +100,32 @@ def draft(s: StoreSummary) -> dict[str, str] | None:
     }
 
 
-def write_drafts(summaries: list[StoreSummary], csv_path: Path, md_path: Path) -> tuple[int, list[str]]:
+def facts(d: dict[str, str]) -> str:
+    """The findings of a draft, the only claims a rewrite may make."""
+    return "\n".join(line for line in d["body"].splitlines() if line.startswith("- "))
+
+
+def polish_draft(d: dict[str, str], client=None, jev=None) -> dict[str, str]:
+    """Try a Claude rewrite. Keep it only if the rules pass and Jev finds no added claim."""
+    from . import llm
+    from .jev import GUARD_MAX_P, GUARD_Q
+
+    new = llm.polish(d["body"], client=client)
+    if new is None:
+        return {**d, "polished": "no: Claude returned nothing"}
+    problems = llm.check_polish(d["body"], new)
+    if problems:
+        return {**d, "polished": "no: " + "; ".join(problems)}
+    if jev is None:
+        return {**d, "polished": "no: TYPESAFE_API_KEY not set, so the meaning was not checked"}
+    p = jev.yes(f"FACTS:\n{facts(d)}\n\nDRAFT:\n{new}", "adds_claim", GUARD_Q)
+    if p > GUARD_MAX_P:
+        return {**d, "polished": f"no: Jev says it may add a claim (p={p:.2f})"}
+    return {**d, "body": new, "rule_body": d["body"], "polished": f"yes (Jev p={p:.2f})"}
+
+
+def write_drafts(summaries: list[StoreSummary], csv_path: Path, md_path: Path,
+                 polish: bool = False, client=None, jev=None) -> tuple[int, list[str]]:
     """Write drafts. Returns (number written, brands with nothing to write about)."""
     drafts, skipped = [], []
     for s in summaries:
@@ -106,17 +133,20 @@ def write_drafts(summaries: list[StoreSummary], csv_path: Path, md_path: Path) -
         if d is None:
             skipped.append(s.row.brand)
         else:
-            drafts.append(d)
+            drafts.append(polish_draft(d, client=client, jev=jev) if polish else d)
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     with csv_path.open("w", encoding="utf-8-sig", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=["brand", "domain", "subject", "body", "checks", "evidence", "first_name", "send"])
+        w = csv.DictWriter(fh, fieldnames=["brand", "domain", "subject", "body", "checks", "evidence", "polished",
+                                            "rule_body", "first_name", "send"])
         w.writeheader()
         for d in drafts:
-            w.writerow({**d, "first_name": "", "send": ""})
+            w.writerow({"polished": "", "rule_body": "", **d, "first_name": "", "send": ""})
     md = ["# Outreach drafts", "", "Rule-based, from results that held in 2 of 3 runs. Nothing is sent. "
           "Check each claim against the evidence before you use it.", ""]
     for d in drafts:
         md += [f"## {d['brand']}", "", f"Subject: {d['subject']}", "", d["body"], "", f"Evidence: {d['evidence']}", ""]
+        if d.get("polished"):
+            md += [f"Rewritten by Claude: {d['polished']}", ""]
     if skipped:
         md += ["No draft (nothing failed in 2 of 3 runs): " + ", ".join(skipped), ""]
     md_path.write_text("\n".join(md), encoding="utf-8")
