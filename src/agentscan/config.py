@@ -38,9 +38,11 @@ LISTING_PASS_SHARE = 0.5  # more than half of the cards need price and stock or 
 GATE_OVERALL = 0.90
 GATE_PER_CHECK = 0.80
 
-# Models. The code runs without a key. A model is used for two jobs only:
-# (a) pulling brand, site, round, amount and date out of funding articles, (b) drafting openers.
-# Phase 1 uses no model at all.
+# Models. Scans and checks never use a model: they must be repeatable and hand-checkable.
+# Claude is used for two writing jobs, both optional (see llm.py):
+# (a) Haiku pulls brand, site, round, amount and date out of funding articles (`agentscan leads`),
+# (b) Sonnet rewrites rule drafts (`agentscan drafts --polish`).
+# Jev (TypeSafe AI) makes the yes/no calls around them (see jev.py).
 MODEL_EXTRACT = "claude-haiku-5-5"
 MODEL_DRAFT = "claude-sonnet-5-5"
 
