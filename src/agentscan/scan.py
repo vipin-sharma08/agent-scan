@@ -148,8 +148,12 @@ def _fetch_listing(get, snap: Snapshot, notes: list[str]) -> Resp | None:
         title = snap.products[0].memo.get("title") or page_title(snap.products[0].text)
     word = search_word(title)
     last = None
+    blocked: Resp | None = None
     links = extract_links(snap.home.text, snap.base) if snap.home and snap.home.real_html else []
-    from_site = listing_candidates_from_links(links, snap.base, [r.url for r in snap.products])
+    # The parent folder of the product URLs is a listing page on Wix (/product-page) but not
+    # on Shopify or WooCommerce, where /products is not a page at all. Only offer it elsewhere.
+    parents = [] if snap.platform in ("Shopify", "WooCommerce") else [r.url for r in snap.products]
+    from_site = listing_candidates_from_links(links, snap.base, parents)
     # Search first, because a store's own search is the page CartTrace says agents land on.
     # Then the listings the store links to, and only then the remaining guessed paths.
     guesses = listing_urls(snap.platform, snap.base, word)
@@ -168,7 +172,12 @@ def _fetch_listing(get, snap: Snapshot, notes: list[str]) -> Resp | None:
             notes.append(f"{path} not requested ({r.skipped})")
             continue
         if r.blocked:
-            return r
+            # One blocked listing page is not the end of the search. Shopify rate limits
+            # /search hard, and the store's collections usually answer fine. Keep the
+            # blocked response in case every candidate is blocked: then it is the result.
+            notes.append(f"{path} was blocked ({r.short()})")
+            blocked = blocked or r
+            continue
         n = len(listing_cards(r.text, snap.base)) if r.real_html else 0
         if n >= config.LISTING_MIN_CARDS:
             if notes:
@@ -177,7 +186,11 @@ def _fetch_listing(get, snap: Snapshot, notes: list[str]) -> Resp | None:
         notes.append(f"{path} gave {n} product cards ({r.short()})")
         last = r
     snap.listing_note = "; ".join(notes)
-    return last
+    # A page we could read beats a block, and a block beats a 404 on a path we guessed:
+    # being refused is a fact about the store, a missing guessed path is not.
+    if last is not None and last.real_html:
+        return last
+    return blocked or last
 
 
 def scan_store(fetcher: FetcherLike, row: StoreRow, run_id: str,

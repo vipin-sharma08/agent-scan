@@ -8,6 +8,8 @@ Three bugs, all seen on the one non-Shopify store in the pilot list:
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -198,3 +200,81 @@ def test_a_deep_scan_still_never_asks_for_cart_or_checkout():
     _, _, paths = _scan_wix(pages=10)
     for bad in ("/cart", "/checkout", "/account"):
         assert not any(p.startswith(bad) for p in paths)
+
+
+# ---------- 4. a rate-limited listing page must not end the search ----------
+
+
+SHOPIFY_ROBOTS_ALLOW_SEARCH = """User-agent: *
+Disallow: /cart
+Disallow: /checkout
+Sitemap: https://shop.example.in/sitemap.xml
+"""
+
+
+def _shopify_routes(search: httpx.Response) -> dict[str, httpx.Response]:
+    """A Shopify-shaped store whose /search answers with `search`."""
+    handles = [f"shirt-{i}" for i in range(1, 7)]
+    products = {"products": [{"handle": h, "title": f"Linen Shirt {h}", "product_type": "Shirts",
+                              "options": [{"name": "Size"}],
+                              "variants": [{"available": True}, {"available": False}]} for h in handles]}
+    cards = "".join(
+        f'<div class="card"><a href="/products/{h}">Linen Shirt {h}</a>'
+        f'<span class="price">Rs. 1,299.00</span><span>In stock</span></div>' for h in handles)
+    routes = {
+        "/robots.txt": httpx.Response(200, text=SHOPIFY_ROBOTS_ALLOW_SEARCH),
+        "/": _html('<main><h1>Shop</h1><a href="/collections/all">Shop all</a>'
+                   '<a href="/policies/shipping-policy">Shipping</a>'
+                   '<a href="/policies/refund-policy">Returns</a></main>'),
+        "/products.json": httpx.Response(200, text=json.dumps(products),
+                                         headers={"content-type": "application/json"}),
+        "/search": search,
+        "/collections/all": _html("<main>" + cards + "</main>"),
+        "/policies/shipping-policy": _html("<main>We dispatch in 3 days across India.</main>"),
+        "/policies/refund-policy": _html("<main>Return within 7 days of delivery for a refund.</main>"),
+    }
+    for h in handles:
+        routes[f"/products/{h}"] = _product(h)
+    return routes
+
+
+def _scan_shopify(search: httpx.Response):
+    routes = _shopify_routes(search)
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return routes.get(request.url.path, httpx.Response(404, text="nope"))
+
+    fetcher = Fetcher("test", cache_dir=None, gap_s=0, transport=httpx.MockTransport(handler))
+    scan, snap = scan_store(fetcher, StoreRow(brand="store_shop", url=BASE), "run1")
+    return scan, snap, paths
+
+
+def test_a_rate_limited_search_page_still_lets_check_7_be_judged():
+    """Shopify answers 429 on /search for bots. The store's collections answer fine.
+
+    Before this fix the 429 was returned as the listing result, so check 7 came back
+    unknown on 5 of the 10 pilot stores: we were measuring our own rate limit.
+    """
+    rate_limited = httpx.Response(429, text="TOO_MANY_REQUESTS", headers={"retry-after": "600"})
+    scan, snap, paths = _scan_shopify(rate_limited)
+    assert "/search" in paths and "/collections/all" in paths
+    assert snap.listing is not None and snap.listing.url.endswith("/collections/all")
+    assert scan.check(7).status in (PASS, FAIL), scan.check(7).reason
+
+
+def test_every_listing_page_blocked_is_still_reported_as_blocked():
+    """If nothing readable is found, the block is the honest result, not a pass."""
+    rate_limited = httpx.Response(429, text="TOO_MANY_REQUESTS", headers={"retry-after": "600"})
+    routes = _shopify_routes(rate_limited)
+    routes["/collections/all"] = rate_limited
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return routes.get(request.url.path, httpx.Response(404, text="nope"))
+
+    fetcher = Fetcher("test", cache_dir=None, gap_s=0, transport=httpx.MockTransport(handler))
+    scan, snap = scan_store(fetcher, StoreRow(brand="store_blocked", url=BASE), "run1")
+    assert snap.listing is not None and snap.listing.blocked
+    assert scan.check(7).status in ("unknown", "blocked")
+    assert "limit" in scan.check(7).reason.lower() or "block" in scan.check(7).reason.lower()

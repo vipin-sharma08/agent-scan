@@ -1,4 +1,4 @@
-"""Command line: agentscan scan | report | agreement | drafts | check | save-fixtures"""
+"""Command line: agentscan scan | report | rank | agreement | drafts | check | save-fixtures"""
 
 from __future__ import annotations
 
@@ -177,6 +177,35 @@ def drafts(
     print(f"Wrote {n} drafts to {md_out} and {csv_out}. Nothing was sent.")
     if skipped:
         print("No draft for: " + ", ".join(skipped))
+
+
+@app.command(name="rank")
+def rank_cmd(
+    csv_path: Path = typer.Argument(Path("data/leads.csv")),
+    out: Path = typer.Option(Path("out")),
+    top: int = typer.Option(20, help="How many stores to write"),
+    pages: int = typer.Option(config.PAGES_PER_STORE, help="Product pages per store in those runs"),
+    deep: bool = typer.Option(False, help="Write out/top20_deep.csv names instead of out/top20.csv"),
+) -> None:
+    """Rank stores by what a plain agent misses, and write the top 20 with why_on_list."""
+    from .rank import rank_stores, write_top
+
+    rows = load_rows(csv_path)
+    runs = load_runs(out, csv_path.stem)
+    if not runs:
+        print(f"No saved runs for '{csv_path.stem}'. Run: agentscan scan {csv_path}")
+        raise typer.Exit(1)
+    ranked = rank_stores(summarise(rows, runs), pages=pages)
+    path = out / ("top20_deep.csv" if deep else "top20.csv")
+    n = write_top(ranked, path, top=top)
+    skipped = len(rows) - len(ranked)
+    print(f"Ranked {len(ranked)} of {len(rows)} stores from {len(runs)} run(s). "
+          f"{skipped} left out, because we judged under 5 of 7 checks and the store did not block us.")
+    print(f"Wrote {n} rows to {path}")
+    print()
+    for i, r in enumerate(ranked[:top], 1):
+        print(f"{i:>3}. {r.summary.row.brand[:24]:<24} {r.points:>2} pts  "
+              f"checks {' '.join(str(c) for c in r.failed) or '-':<12} {r.why_on_list[:95]}")
 
 
 @app.command()
