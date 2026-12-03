@@ -46,6 +46,7 @@ def _entry(r: Resp | None, folder: Path, name: str) -> dict[str, Any] | None:
         "block_vendor": r.block_vendor,
         "block_reason": r.block_reason,
         "title": r.memo.get("title", ""),
+        "via": r.memo.get("via", ""),
     }
 
 
@@ -89,6 +90,8 @@ def _resp(e: dict[str, Any] | None, folder: Path) -> Resp | None:
     )
     if e.get("title"):
         r.memo["title"] = e["title"]
+    if e.get("via"):
+        r.memo["via"] = e["via"]
     return r
 
 

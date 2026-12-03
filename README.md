@@ -11,8 +11,8 @@ It runs 8 checks on each store:
 | 3 | Price is text | Price and currency in the raw HTML (schema, meta tag or text), not only in a script. |
 | 4 | Stock stated | In stock or sold out is stated in schema or in words. |
 | 5 | Variants readable | Each size or colour states if it is available (schema offers, or options marked in the markup). |
-| 6 | Shipping and returns | Returns page gives a number of days and shipping page gives a cost or a delivery time, as text. |
-| 7 | Listing facts | More than half of the product cards on a search or listing page show price and stock or sizes. |
+| 6 | Shipping and returns | Returns page gives a number of days and shipping page gives a cost or a delivery time, as text. With no shipping or returns link, it reads up to 2 FAQ, Terms or Legal pages, where the number must sit near a shipping or return word. |
+| 7 | Listing facts | More than half of the product cards on a search or listing page show price and stock or sizes. A price alone is not enough: an agent cannot tell if your size is in stock. |
 | 8 | Phone-OTP signal | A known phone-code checkout widget is in the page. A signal, never scored. |
 
 Each result is pass, fail, unknown or blocked, with the URL, the HTTP status and the exact snippet as evidence. Unknown never counts as a fail.
@@ -27,7 +27,7 @@ Each result is pass, fail, unknown or blocked, with the URL, the HTTP status and
   - on the home page, the result is **blocked**;
   - on any other page, the result is **unknown**. A 429 on the fifth page measures how many pages we asked for. A real agent reading 1 to 3 pages would rarely hit it.
 - A real refusal (a Cloudflare challenge, a 403) is **blocked** wherever it happens.
-- It samples 3 product pages (skipping gift cards and bundles). A product check passes if 2 of 3 pages pass.
+- It samples 3 product pages (skipping gift cards and bundles). A product check passes if 2 of 3 pages pass. It needs at least 2 pages it could judge; with fewer, the result is unknown.
 
 ## Set up
 
