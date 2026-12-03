@@ -12,7 +12,8 @@ from .htmlx import Link
 
 _SKIP = re.compile(config.SKIP_PRODUCT_RE, re.IGNORECASE)
 _SIZE_OPTION = re.compile(r"size|colou?r|shade|fit|variant|weight|flavou?r|pack", re.IGNORECASE)
-_PRODUCT_PATH = re.compile(r"/(?:products?|p|item|shop/[^/]+)/[^/?#]+", re.IGNORECASE)
+# Wix uses /product-page/<slug>; Shopify /products/<handle>; others /p/, /item/, /shop/<cat>/<slug>.
+_PRODUCT_PATH = re.compile(r"/(?:products?|product-page|p|item|shop/[^/]+)/[^/?#]+", re.IGNORECASE)
 _STOP_WORDS = {
     "with", "from", "that", "this", "your", "pack", "combo", "free", "men", "women", "for", "and", "the",
     "set", "new", "best", "plus", "size", "oil", "spf",
@@ -116,11 +117,17 @@ def from_links(links: list[Link], base: str) -> list[Candidate]:
 _SHIPPING = re.compile(r"shipping|delivery|dispatch", re.IGNORECASE)
 _RETURNS = re.compile(r"return|refund|exchange|cancellation", re.IGNORECASE)
 
+# Theme and asset files are never a policy page. Shopify serves them from /cdn/.
+_ASSET_PATH = re.compile(r"^/cdn/", re.IGNORECASE)
+# Every Indian company publishes an "annual return". It is a filing, not a returns policy.
+_NOT_A_POLICY = re.compile(r"annual[-_ ]?returns?", re.IGNORECASE)
+
 
 def policy_candidates(links: list[Link], base: str) -> dict[str, list[str]]:
     """Pick up to 2 links each for shipping and returns, best first.
 
     Best means: a /policies/ page, then footer links, then a match in the address, then a match in the text.
+    Theme assets under /cdn/ and anything that looks like an annual return filing are left out.
     """
     host = urlsplit(base).netloc
     scored: dict[str, list[tuple[int, str]]] = {"shipping": [], "returns": []}
@@ -129,12 +136,17 @@ def policy_candidates(links: list[Link], base: str) -> dict[str, list[str]]:
         if parts.netloc != host:
             continue
         path = parts.path.lower()
+        if _ASSET_PATH.search(path):
+            continue
         for kind, rx in (("shipping", _SHIPPING), ("returns", _RETURNS)):
             in_path = bool(rx.search(path))
             in_text = bool(rx.search(link.text))
             if not (in_path or in_text):
                 continue
-            score = (4 if "/policies/" in path else 0) + (2 if link.in_footer else 0) + (2 if in_path else 0) + (1 if in_text else 0)
+            if _NOT_A_POLICY.search(path) or _NOT_A_POLICY.search(link.text):
+                continue
+            score = ((4 if "/policies/" in path else 0) + (2 if link.in_footer else 0)
+                     + (2 if in_path else 0) + (1 if in_text else 0))
             url = f"{parts.scheme}://{parts.netloc}{parts.path}"
             scored[kind].append((score, url))
     out: dict[str, list[str]] = {}
@@ -180,6 +192,50 @@ def fallback_policy_candidates(links: list[Link], base: str) -> list[tuple[str, 
 def search_word(title: str) -> str:
     words = [w for w in re.findall(r"[A-Za-z]{4,}", title) if w.lower() not in _STOP_WORDS]
     return max(words, key=len).lower() if words else "tee"
+
+
+_LISTING_TEXT = re.compile(
+    r"\b(shop\s*(all|now)?|all\s+products|our\s+products|store|collections?|catalogue|catalog)\b",
+    re.IGNORECASE,
+)
+_LISTING_PATH = re.compile(r"^/(shop|store|collections?|category|categories|product-category|catalogue|catalog)(/|$)", re.IGNORECASE)
+
+
+def listing_candidates_from_links(links: list[Link], base: str, product_urls: list[str]) -> list[str]:
+    """Listing pages the store itself links to, best first.
+
+    A guessed path only works on Shopify and WooCommerce. Everywhere else a real agent
+    would follow a "Shop" link, so we do that instead of guessing more paths.
+    The parent folder of the product URLs is tried too, since many platforms list there.
+    """
+    host = urlsplit(base).netloc
+    scored: list[tuple[int, str]] = []
+    seen: set[str] = set()
+    for link in links:
+        parts = urlsplit(link.href)
+        if parts.netloc != host or looks_like_product_url(link.href):
+            continue
+        path = parts.path
+        if path in ("", "/"):
+            continue
+        in_path = bool(_LISTING_PATH.search(path))
+        in_text = bool(_LISTING_TEXT.search(link.text))
+        if not (in_path or in_text):
+            continue
+        url = f"{parts.scheme}://{parts.netloc}{path}"
+        if url in seen:
+            continue
+        seen.add(url)
+        # Shallow paths first: /shop beats /shop/winter/gloves.
+        scored.append(((2 if in_path else 0) + (1 if in_text else 0) - path.count("/"), url))
+    out = [u for _, u in sorted(scored, key=lambda x: -x[0])]
+    for purl in product_urls:  # /product-page/x -> /product-page
+        parent = urlsplit(purl).path.rsplit("/", 1)[0]
+        if parent and parent != "/":
+            cand = f"{urlsplit(base).scheme}://{host}{parent}"
+            if cand not in out:
+                out.append(cand)
+    return out
 
 
 def listing_urls(platform: str, base: str, word: str) -> list[str]:

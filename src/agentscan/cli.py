@@ -71,6 +71,7 @@ def scan(
     out: Path = typer.Option(Path("out"), help="Where results go"),
     force: bool = typer.Option(False, help="Run even if the last run was under an hour ago. Saved, but left out of results."),
     workers: int = typer.Option(config.WORKERS, help="Stores scanned in parallel"),
+    pages: int = typer.Option(config.PAGES_PER_STORE, help="Product pages sampled per store"),
     cache: bool = typer.Option(True, help="Keep raw HTML in data/raw/"),
     only: list[str] = typer.Option([], help="Scan only these brands (repeat the option)"),
 ) -> None:
@@ -87,7 +88,7 @@ def scan(
         print(f"Try again in about {wait:.0f} min, or pass --force (a forced run is saved but left out of the results).")
         raise typer.Exit(1)
     run_id = new_run_id()
-    print(f"Run {run_id}: {len(rows)} stores as '{config.USER_AGENT}'")
+    print(f"Run {run_id}: {len(rows)} stores, {pages} product pages each, as '{config.USER_AGENT}'")
     fetcher = Fetcher(run_id, cache_dir=RAW if cache else None)
     started = now_iso()
 
@@ -96,7 +97,7 @@ def scan(
         print(f"  {s.brand[:22]:<22} {s.platform:<11} {s.seconds:>5.0f}s {s.requests:>3} req  {marks}", flush=True)
 
     try:
-        scans = scan_all(fetcher, rows, run_id, workers=workers, on_done=done)
+        scans = scan_all(fetcher, rows, run_id, workers=workers, on_done=done, pages=pages)
     finally:
         fetcher.close()
     run = {
@@ -109,6 +110,7 @@ def scan(
         "gap_ok": ok,
         "agent": config.USER_AGENT,
         "version": config.VERSION,
+        "pages_per_store": pages,
         "stores": [s.to_dict() for s in scans],
     }
     path = save_run(out, run)

@@ -1,9 +1,11 @@
-"""Tests for the 8 checks, robots.txt, the fetcher's safety rules and one full scan.
+"""Tests for the 9 checks, robots.txt, the fetcher's safety rules and one full scan.
 
 Every page here is synthetic. No test talks to a real store.
 """
 
 from __future__ import annotations
+
+import json
 
 import httpx
 import pytest
@@ -273,6 +275,50 @@ def test_otp_no_signal():
     assert status_of(snapshot(), 8) == NO_SIGNAL
 
 
+# ---------- 9. Agent protocol (UCP) signal ----------
+
+
+def _ucp(body: str, status: int = 200, ctype: str = "application/json") -> Resp:
+    url = BASE + "/.well-known/ucp"
+    return Resp(url=url, final_url=url, status=status, text=body, content_type=ctype)
+
+
+UCP_BODY = json.dumps({
+    "ucp": {
+        "version": "2026-08-25",
+        "services": {"dev.ucp.shopping": [{"version": "2026-08-25", "transport": "rest",
+                                           "endpoint": BASE + "/ucp/v1"}]},
+        "capabilities": {"dev.ucp.shopping.checkout": [{"version": "2026-08-25"}]},
+    }
+})
+
+
+def test_protocol_signal_when_profile_is_published():
+    r = result_of(snapshot(ucp=_ucp(UCP_BODY)), 9)
+    assert r.status == SIGNAL
+    assert "rest" in r.reason and "checkout offered" in r.reason
+
+
+def test_protocol_no_signal_when_path_is_404():
+    r = result_of(snapshot(ucp=_ucp("not found", status=404, ctype="text/html")), 9)
+    assert r.status == NO_SIGNAL
+
+
+def test_protocol_no_signal_when_json_has_no_ucp_key():
+    # A store that answers every path with JSON must not read as a UCP store.
+    assert status_of(snapshot(ucp=_ucp(json.dumps({"something": "else"}))), 9) == NO_SIGNAL
+
+
+def test_protocol_unknown_when_robots_closed_the_path():
+    url = BASE + "/.well-known/ucp"
+    skipped = Resp(url=url, final_url=url, skipped="robots.txt disallows agentscan")
+    assert status_of(snapshot(ucp=skipped), 9) == UNKNOWN
+
+
+def test_protocol_unknown_when_never_requested():
+    assert status_of(snapshot(ucp=None), 9) == UNKNOWN
+
+
 # ---------- blocks and crashes ----------
 
 
@@ -477,6 +523,53 @@ def test_fetcher_declares_user_agent():
     f, rec = make_fetcher({"/": httpx.Response(200, text=HTML_OK, headers={"content-type": "text/html"})})
     f.get(BASE + "/")
     assert rec.seen and all(r.headers["user-agent"].startswith("agentscan/") for r in rec.seen)
+
+
+# ---------- a whole scan never asks for cart, checkout or account ----------
+
+
+ALLOW_ALL_ROBOTS = """User-agent: *
+Disallow:
+"""
+
+CART_LINKS = (
+    '<a href="/cart">Cart</a><a href="/cart/add?id=1">Add to cart</a>'
+    '<a href="/checkout">Checkout</a><a href="/checkouts/abc123">Resume checkout</a>'
+    '<a href="/account/login">Login</a>'
+    # a store that files its policies under /cart would otherwise be followed
+    '<a href="/cart/shipping-policy">Shipping policy</a>'
+    '<a href="/cart/refund-policy">Refund policy</a>'
+)
+
+
+def _html(body: str) -> httpx.Response:
+    return httpx.Response(200, text="<!doctype html><html><head><title>Shop</title></head><body>"
+                          + body + "<p>" + "filler text " * 60 + "</p></body></html>",
+                          headers={"content-type": "text/html; charset=utf-8"})
+
+
+def test_whole_scan_never_asks_for_cart_checkout_or_account():
+    """Drive a real Fetcher over a store whose every page links to the cart.
+
+    robots.txt allows everything, so the never-path rule is the only thing holding the
+    scan back. The policy links point under /cart on purpose: those are links the scan
+    does want to follow, so the guard has to be what stops them.
+    """
+    routes = {
+        "/robots.txt": httpx.Response(200, text=ALLOW_ALL_ROBOTS),
+        "/": _html('<main><a href="/products/linen-shirt-1">Shirt</a>' + CART_LINKS + "</main>"),
+        "/products/linen-shirt-1": _html(
+            '<main><h1>Linen Shirt</h1><div class="price">Rs. 1,299.00</div>' + CART_LINKS + "</main>"),
+        "/collections/all": _html('<main><a href="/products/linen-shirt-1">Shirt</a>' + CART_LINKS + "</main>"),
+    }
+    fetcher, rec = make_fetcher(routes)
+    scan_store(fetcher, StoreRow(brand="store_cart", url=BASE), "run1")
+
+    assert rec.paths, "the scan asked for nothing at all, so this proves nothing"
+    assert "/" in rec.paths and "/products/linen-shirt-1" in rec.paths  # it really did crawl
+    assert not any(is_never_path(BASE + path) for path in rec.paths)
+    for bad in ("/cart", "/checkout", "/account"):
+        assert not any(path.startswith(bad) for path in rec.paths), "the scan asked for " + bad
 
 
 # ---------- one full scan on a fake Shopify store ----------

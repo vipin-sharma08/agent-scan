@@ -34,6 +34,7 @@ MIN_RUN_GAP_S = 3600  # runs must be at least an hour apart
 RUNS_PER_STORE = 3  # a check fails only if it fails in 2 of 3 runs
 LISTING_MIN_CARDS = 3
 LISTING_CARD_LIMIT = 8
+LISTING_TRIES = 4  # listing pages fetched before giving up: search, the store's own links, then guesses
 LISTING_PASS_SHARE = 0.5  # more than half of the cards need price and stock or sizes
 GATE_OVERALL = 0.90
 GATE_PER_CHECK = 0.80

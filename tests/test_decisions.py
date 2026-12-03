@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 
 from agentscan.checks import run_checks
-from agentscan.discover import fallback_policy_candidates
+from agentscan.discover import fallback_policy_candidates, policy_candidates
 from agentscan.htmlx import Link
 from agentscan.models import FAIL, PASS, UNKNOWN, Resp, StoreRow
 from agentscan.scan import scan_store
@@ -171,3 +171,51 @@ def test_listing_price_only_without_buttons_has_no_button_note():
     lst = listing_page(["<span class='price'>Rs. 1,290</span>"] * 5)
     r = run_checks(snapshot(listing=lst))[6]
     assert r.status == FAIL and "behind a button" not in r.reason
+
+# ---------- check 6 must not read a filing or a theme asset as a policy (live run, 4 Dec 2026) ----------
+
+
+def test_annual_return_pdf_is_not_the_returns_policy():
+    """A live store failed check 6 because an annual return filing matched "return" first.
+
+    The filing sits in the theme asset folder and every Indian company publishes one.
+    """
+    links = [
+        Link(BASE + "/cdn/shop/t/234/assets/annual-return-fy-2024-25.pdf", "Annual Return FY 2024-25", True),
+        Link(BASE + "/cdn/shop/t/234/assets/annual-return-fy-2023-24.pdf", "Annual Return FY 2023-24", True),
+        Link(BASE + "/pages/return-and-exchange-policy", "Return and exchange policy", True),
+        Link(BASE + "/pages/shipping-and-handling", "Shipping and handling", True),
+    ]
+    got = policy_candidates(links, BASE)
+    assert got["returns"] == [BASE + "/pages/return-and-exchange-policy"]
+    assert got["shipping"] == [BASE + "/pages/shipping-and-handling"]
+
+
+def test_annual_return_is_dropped_even_without_a_real_returns_page():
+    # Better to report no returns page than to fail the store on a filing it had to publish.
+    links = [Link(BASE + "/cdn/shop/t/1/assets/annual-return-fy-2024-25.pdf", "Annual Return", True)]
+    assert policy_candidates(links, BASE)["returns"] == []
+
+
+def test_annual_return_on_a_normal_path_is_still_dropped():
+    links = [Link(BASE + "/pages/annual-return-2025", "Annual return 2025", True)]
+    assert policy_candidates(links, BASE)["returns"] == []
+
+
+def test_theme_asset_is_never_a_policy_page():
+    links = [Link(BASE + "/cdn/shop/t/9/assets/shipping-banner.png", "Shipping", True)]
+    assert policy_candidates(links, BASE)["shipping"] == []
+
+
+def test_a_real_page_outranks_a_pdf_of_the_same_policy():
+    links = [
+        Link(BASE + "/files/refund-policy.pdf", "Refund policy", True),
+        Link(BASE + "/policies/refund-policy", "Refund policy", True),
+    ]
+    assert policy_candidates(links, BASE)["returns"][0] == BASE + "/policies/refund-policy"
+
+
+def test_a_pdf_policy_is_still_offered_when_it_is_all_there_is():
+    # The store then fails check 6 with "policy is a PDF", which is a real finding.
+    links = [Link(BASE + "/files/refund-policy.pdf", "Refund policy", True)]
+    assert policy_candidates(links, BASE)["returns"] == [BASE + "/files/refund-policy.pdf"]

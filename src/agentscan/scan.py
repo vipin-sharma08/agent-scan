@@ -16,6 +16,7 @@ from .discover import (
     evenly_spaced,
     from_links,
     from_products_json,
+    listing_candidates_from_links,
     listing_urls,
     looks_like_product_url,
     parse_sitemap,
@@ -52,7 +53,7 @@ class _Counter:
         return r
 
 
-def _sample_products(get, snap: Snapshot, notes: list[str]) -> list[Candidate]:
+def _sample_products(get, snap: Snapshot, notes: list[str], pages: int = config.PAGES_PER_STORE) -> list[Candidate]:
     base, home = snap.base, snap.home
     cands: list[Candidate] = []
     if snap.platform == "Shopify":
@@ -65,15 +66,15 @@ def _sample_products(get, snap: Snapshot, notes: list[str]) -> list[Candidate]:
         sitemaps = [u for u in (snap.robots.sitemaps if snap.robots else []) if host_of(u) == host_of(base)]
         first = sitemaps[0] if sitemaps else f"{base}/sitemap.xml"
         sm = get(first)
-        pages: list[str] = []
+        sitemap_pages: list[str] = []
         if sm.status == 200 and not sm.blocked:
-            pages, children = parse_sitemap(sm.text)
+            sitemap_pages, children = parse_sitemap(sm.text)
             for child in pick_child_sitemaps(children):
                 cr = get(child)
                 if cr.status == 200 and not cr.blocked:
-                    pages += parse_sitemap(cr.text)[0]
-        product_pages = [u for u in pages if host_of(u) == host_of(base) and looks_like_product_url(u)]
-        cands = [Candidate(url=u) for u in evenly_spaced(product_pages, config.PAGES_PER_STORE * 3)]
+                    sitemap_pages += parse_sitemap(cr.text)[0]
+        product_pages = [u for u in sitemap_pages if host_of(u) == host_of(base) and looks_like_product_url(u)]
+        cands = [Candidate(url=u) for u in evenly_spaced(product_pages, pages * 3)]
         if not cands:
             notes.append(f"sitemap gave no product pages ({sm.short()})")
     if not cands and home is not None and home.real_html:
@@ -83,13 +84,13 @@ def _sample_products(get, snap: Snapshot, notes: list[str]) -> list[Candidate]:
     return cands
 
 
-def _fetch_products(get, cands: list[Candidate]) -> list[Resp]:
-    """Fetch up to 3 product pages. A 404 or a non-HTML page is replaced by the next candidate.
+def _fetch_products(get, cands: list[Candidate], pages: int = config.PAGES_PER_STORE) -> list[Resp]:
+    """Fetch up to `pages` product pages. A 404 or a non-HTML page is replaced by the next candidate.
     A block, a timeout or a robots skip is kept, because that is a result."""
     out: list[Resp] = []
     tries = 0
     for c in cands:
-        if len(out) >= config.PAGES_PER_STORE or tries >= config.PAGES_PER_STORE * 2:
+        if len(out) >= pages or tries >= pages * 2:
             break
         r = get(c.url)
         tries += 1
@@ -147,8 +148,21 @@ def _fetch_listing(get, snap: Snapshot, notes: list[str]) -> Resp | None:
         title = snap.products[0].memo.get("title") or page_title(snap.products[0].text)
     word = search_word(title)
     last = None
-    for url in listing_urls(snap.platform, snap.base, word):
+    links = extract_links(snap.home.text, snap.base) if snap.home and snap.home.real_html else []
+    from_site = listing_candidates_from_links(links, snap.base, [r.url for r in snap.products])
+    # Search first, because a store's own search is the page CartTrace says agents land on.
+    # Then the listings the store links to, and only then the remaining guessed paths.
+    guesses = listing_urls(snap.platform, snap.base, word)
+    order = guesses[:1] + from_site + guesses[1:]
+    tried: set[str] = set()
+    fetched = 0
+    for url in order:
+        if url in tried or fetched >= config.LISTING_TRIES:
+            continue
+        tried.add(url)
         r = get(url)
+        if not r.skipped:  # a page robots.txt keeps us from does not use up a try
+            fetched += 1
         path = urlsplit(url).path + (("?" + urlsplit(url).query) if urlsplit(url).query else "")
         if r.skipped:
             notes.append(f"{path} not requested ({r.skipped})")
@@ -166,7 +180,8 @@ def _fetch_listing(get, snap: Snapshot, notes: list[str]) -> Resp | None:
     return last
 
 
-def scan_store(fetcher: FetcherLike, row: StoreRow, run_id: str) -> tuple[StoreScan, Snapshot]:
+def scan_store(fetcher: FetcherLike, row: StoreRow, run_id: str,
+               pages: int = config.PAGES_PER_STORE) -> tuple[StoreScan, Snapshot]:
     t0 = time.monotonic()
     started = now_iso()
     get = _Counter(fetcher)
@@ -188,8 +203,8 @@ def scan_store(fetcher: FetcherLike, row: StoreRow, run_id: str) -> tuple[StoreS
     snap.platform = detect_platform(home.headers, home.text if home.real_html else "")
 
     if home.real_html:
-        cands = _sample_products(get.get, snap, notes)
-        snap.products = _fetch_products(get.get, cands)
+        cands = _sample_products(get.get, snap, notes, pages)
+        snap.products = _fetch_products(get.get, cands, pages)
         if not snap.products:
             snap.product_note = "; ".join(notes) or "no product page found"
         snap.policies = _fetch_policies(get.get, snap)
@@ -239,12 +254,13 @@ def scan_all(
     run_id: str,
     workers: int = config.WORKERS,
     on_done: Callable[[StoreScan], None] | None = None,
+    pages: int = config.PAGES_PER_STORE,
 ) -> list[StoreScan]:
     """Scan stores in parallel. Each host still gets at most one request per MIN_GAP_S."""
 
     def one(row: StoreRow) -> StoreScan:
         try:
-            scan, _ = scan_store(fetcher, row, run_id)
+            scan, _ = scan_store(fetcher, row, run_id, pages)
         except Exception as exc:  # keep going, record the crash
             scan = crashed_scan(row, run_id, exc)
         if on_done:

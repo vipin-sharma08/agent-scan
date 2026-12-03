@@ -14,6 +14,10 @@ data/private/
 # Named brand list. Keep out of a public repo.
 data/pilot.csv
 
+# Named lead lists. Keep out of a public repo.
+data/leads.csv
+data/top20_deep.csv
+
 # Scan output stays local. Only the anonymised files in out/public/ may be committed.
 out/*
 !out/public/
