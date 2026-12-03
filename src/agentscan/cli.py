@@ -1,4 +1,4 @@
-"""Command line: agentscan scan | report | rank | agreement | drafts | check | save-fixtures"""
+"""Command line: agentscan scan | report | rank | openers | agreement | drafts | check | save-fixtures"""
 
 from __future__ import annotations
 
@@ -177,6 +177,35 @@ def drafts(
     print(f"Wrote {n} drafts to {md_out} and {csv_out}. Nothing was sent.")
     if skipped:
         print("No draft for: " + ", ".join(skipped))
+
+
+@app.command(name="openers")
+def openers_cmd(
+    csv_path: Path = typer.Argument(Path("data/leads.csv")),
+    out: Path = typer.Option(Path("out")),
+    top: int = typer.Option(20, help="How many stores to write an opener for"),
+    pages: int = typer.Option(config.PAGES_PER_STORE, help="Product pages per store in those runs"),
+) -> None:
+    """One cold email opener per top store, each checked by rule. Nothing is sent."""
+    from .openers import write_openers
+    from .rank import rank_stores
+
+    rows = load_rows(csv_path)
+    runs = load_runs(out, csv_path.stem)
+    if not runs:
+        print(f"No saved runs for '{csv_path.stem}'. Run: agentscan scan {csv_path}")
+        raise typer.Exit(1)
+    ranked = rank_stores(summarise(rows, runs), pages=pages)[:top]
+    path = out / "openers.csv"
+    n, bad = write_openers(ranked, path, pages=pages)
+    print(f"Wrote {n} openers to {path}. Nothing was sent.")
+    if bad:
+        print(f"{len(bad)} failed the rule check and are marked NO in the file:")
+        for o in bad:
+            print(f"  {o.brand}: {'; '.join(o.problems)}")
+    else:
+        print("Every opener passed the rule check: under 70 words, no em dash, names a check "
+              "that failed on that store, and no number from outside our data or our sources.")
 
 
 @app.command(name="rank")
