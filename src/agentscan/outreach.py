@@ -110,7 +110,16 @@ def polish_draft(d: dict[str, str], client=None, jev=None) -> dict[str, str]:
     from . import llm
     from .jev import GUARD_MAX_P, GUARD_Q
 
-    new = llm.polish(d["body"], client=client)
+    import anthropic
+
+    from .jev import JevError
+
+    try:
+        new = llm.polish(d["body"], client=client)
+    except anthropic.AuthenticationError:
+        raise
+    except anthropic.APIError as e:
+        return {**d, "polished": f"no: Claude error, {type(e).__name__}"}
     if new is None:
         return {**d, "polished": "no: Claude returned nothing"}
     problems = llm.check_polish(d["body"], new)
@@ -118,7 +127,10 @@ def polish_draft(d: dict[str, str], client=None, jev=None) -> dict[str, str]:
         return {**d, "polished": "no: " + "; ".join(problems)}
     if jev is None:
         return {**d, "polished": "no: TYPESAFE_API_KEY not set, so the meaning was not checked"}
-    p = jev.yes(f"FACTS:\n{facts(d)}\n\nDRAFT:\n{new}", "adds_claim", GUARD_Q)
+    try:
+        p = jev.yes(f"FACTS:\n{facts(d)}\n\nDRAFT:\n{new}", "adds_claim", GUARD_Q)
+    except JevError as e:
+        return {**d, "polished": f"no: Jev error, {str(e)[:80]}"}
     if p > GUARD_MAX_P:
         return {**d, "polished": f"no: Jev says it may add a claim (p={p:.2f})"}
     return {**d, "body": new, "rule_body": d["body"], "polished": f"yes (Jev p={p:.2f})"}

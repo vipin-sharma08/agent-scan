@@ -90,7 +90,7 @@ def test_jev_needs_a_key(monkeypatch):
 
 
 def test_extract_uses_haiku_and_typed_output():
-    facts = llm.Funding(brand="Brand X", website="brandx.in", category="apparel", round="Seed",
+    facts = llm.Funding(brand="Brand X", website="brandx.example", category="apparel", round="Seed",
                         amount="Rs 12 crore", date="2026-11-20")
     claude = FakeClaude(parsed=facts)
     assert llm.extract_funding("article", client=claude) == facts
@@ -108,7 +108,7 @@ def test_leads_keep_only_what_jev_calls_a_lead(tmp_path):
     a, b = tmp_path / "a.txt", tmp_path / "b.txt"
     a.write_text("Brand X, a D2C apparel brand, raised Rs 12 crore", encoding="utf-8")
     b.write_text("A B2B logistics firm raised money", encoding="utf-8")
-    facts = llm.Funding(brand="Brand X", website="brandx.in", category="apparel", round="Seed",
+    facts = llm.Funding(brand="Brand X", website="brandx.example", category="apparel", round="Seed",
                         amount="Rs 12 crore", date="2026-11-20")
 
     probs = iter([0.9, 0.1])
@@ -120,7 +120,7 @@ def test_leads_keep_only_what_jev_calls_a_lead(tmp_path):
     claude = FakeClaude(parsed=facts)
     rows, notes = build_leads([a, b], jev, client=claude)
     assert [r["brand"] for r in rows] == ["Brand X"]
-    assert rows[0]["url"] == "https://brandx.in" and rows[0]["jev_lead_p"] == "0.90"
+    assert rows[0]["url"] == "https://brandx.example" and rows[0]["jev_lead_p"] == "0.90"
     assert len(claude.calls) == 1  # Claude never reads the article Jev turned down
     assert "b.txt: not a D2C funding story" in notes[0]
 
@@ -148,7 +148,7 @@ def test_good_rewrite_passes_the_rules():
     (GOOD_REWRITE.replace("It is free.", "It is free. Got 10 minutes?"), "adds number"),
     (GOOD_REWRITE.replace("? It is free.", ". It is free."), "0 questions"),
     (GOOD_REWRITE.replace("{sender}", "Vipin"), "drops {sender}"),
-    (GOOD_REWRITE.replace("three times.", "three times — no luck."), "em dash"),
+    (GOOD_REWRITE.replace("three times.", "three times \u2014 no luck."), "em dash"),
     (GOOD_REWRITE + "\n\n" + "More words. " * 30, "longer"),
 ])
 def test_bad_rewrites_are_caught(bad, why):
@@ -176,3 +176,67 @@ def test_polish_draft_keeps_rule_draft_without_jev_or_on_bad_rewrite():
     assert seen == []  # Jev is not asked when the rules already said no
     out = polish_draft(DRAFT, client=FakeClaude(stop="refusal"), jev=jev)
     assert out["body"] == RULE_BODY and "returned nothing" in out["polished"]
+
+
+# ---------- leads: merging, links, failures ----------
+
+
+def _facts(**kw):
+    base = dict(brand="Brand X", website="", category="apparel", round="Seed", amount="", date="")
+    return llm.Funding(**{**base, **kw})
+
+
+class SeqClaude(FakeClaude):
+    def __init__(self, results):
+        super().__init__()
+        self.results = list(results)
+
+    def _parse(self, **kw):
+        self.calls.append(kw)
+        r = self.results.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return SimpleNamespace(stop_reason="end_turn", parsed_output=r)
+
+
+def test_leads_merge_the_same_round_and_keep_the_link(tmp_path):
+    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+    a.write_text("https://news.example/brand-x-seed\nBrand X raised a seed round", encoding="utf-8")
+    b.write_text("Brand-X, the apparel label, raised Rs 12 crore. brandx.example", encoding="utf-8")
+    claude = SeqClaude([_facts(), _facts(brand="Brand-X", website="brandx.example", amount="Rs 12 crore")])
+    rows, notes = build_leads([a, b], None, client=claude)
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["source_url"] == "https://news.example/brand-x-seed"
+    assert r["url"] == "https://brandx.example" and r["amount"] == "Rs 12 crore" and r["sources"] == "a.txt b.txt"
+    assert "https://" not in claude.calls[0]["messages"][0]["content"]  # the link line is not sent as article text
+    assert "merged" in notes[0]
+
+
+def test_one_api_failure_skips_one_article(tmp_path):
+    import anthropic
+
+    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+    a.write_text("x", encoding="utf-8")
+    b.write_text("y", encoding="utf-8")
+    err = anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+    rows, notes = build_leads([a, b], None, client=SeqClaude([err, _facts(brand="Brand Y")]))
+    assert [r["brand"] for r in rows] == ["Brand Y"]
+    assert "a.txt: skipped, APIConnectionError" in notes[0]
+
+
+def test_jev_failure_keeps_the_rule_draft():
+    jev, _ = fake_jev(0.0, status=500)
+    out = polish_draft(DRAFT, client=FakeClaude(text=GOOD_REWRITE), jev=jev)
+    assert out["body"] == RULE_BODY and "Jev error" in out["polished"]
+
+
+def test_leads_columns_load_as_a_pilot_list(tmp_path):
+    from agentscan.leads import write_leads
+    from agentscan.runs import load_rows
+
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    rows, _ = build_leads([tmp_path / "a.txt"], None, client=SeqClaude([_facts(website="brandx.example", date="2026-11-20")]))
+    write_leads(rows, tmp_path / "leads.csv")
+    loaded = load_rows(tmp_path / "leads.csv")
+    assert loaded[0].url == "https://brandx.example" and loaded[0].round_date == "2026-11-20"
