@@ -132,6 +132,10 @@ def _combine(cid: int, key: str, name: str, verdicts: list[PageVerdict], what: s
         whys = "; ".join(dict.fromkeys(v.note for v in verdicts))
         return _result(cid, key, name, UNKNOWN, f"no product page could be judged ({unknown} unknown: {whys})", ev,
                        pages_passed=0, pages_checked=0)
+    if evaluated < config.MIN_JUDGED_PAGES:
+        return _result(cid, key, name, UNKNOWN,
+                       f"only {evaluated} product page could be judged (need {config.MIN_JUDGED_PAGES}); "
+                       f"{passes} passed, {unknown} unknown", ev, pages_passed=passes, pages_checked=evaluated)
     need = max(1, math.ceil(2 * evaluated / 3))
     if passes >= need:
         status = PASS
@@ -242,8 +246,10 @@ def check_gets_in(snap: Snapshot) -> CheckResult:
         results.append(st)
         ev.append(_ev(r, f"product {i}: {note}"))
     judged = [s for s in results if s != UNKNOWN]
-    if not judged:
-        return _result(cid, key, name, UNKNOWN, f"no product page could be judged. {sentence}", ev, info=info)
+    if len(judged) < config.MIN_JUDGED_PAGES:
+        return _result(cid, key, name, UNKNOWN,
+                       f"home page reads fine but only {len(judged)} product page could be judged "
+                       f"(need {config.MIN_JUDGED_PAGES}). {sentence}", ev, info=info)
     passes, blocked = judged.count(PASS), judged.count(BLOCKED)
     need = max(1, math.ceil(2 * len(judged) / 3))
     if passes >= need:
@@ -444,24 +450,42 @@ _RETURN_WORDS = re.compile(r"return|refund|exchange", re.IGNORECASE)
 _SHIP_WORDS = re.compile(r"ship|deliver|dispatch|arrive", re.IGNORECASE)
 
 
-def policy_text_ok(kind: str, text: str) -> tuple[bool, str]:
+def _near(rx: re.Pattern[str], words: re.Pattern[str], text: str) -> re.Match[str] | None:
+    """First match of rx with one of the words within POLICY_NEAR_CHARS characters."""
+    n = config.POLICY_NEAR_CHARS
+    for m in rx.finditer(text):
+        if words.search(text[max(0, m.start() - n) : m.end() + n]):
+            return m
+    return None
+
+
+def policy_text_ok(kind: str, text: str, strict: bool = False) -> tuple[bool, str]:
+    """strict: for FAQ, Terms or Legal pages, which hold many numbers. The number must sit
+    near a return word (returns) or a shipping word (shipping)."""
     if kind == "returns":
-        m = _DAYS.search(text)
-        if m and _RETURN_WORDS.search(text):
+        if strict:
+            m = _near(_DAYS, _RETURN_WORDS, text)
+        else:
+            m = _DAYS.search(text) if _RETURN_WORDS.search(text) else None
+        if m:
             return True, f"returns page gives a time limit: '{collapse(text[max(0, m.start() - 50) : m.end() + 50], 120)}'"
-        return False, "returns page names no number of days"
-    cost = CURRENCY_RE.search(text) or _FREE.search(text)
-    time_ = _TIME.search(text) if _SHIP_WORDS.search(text) else None
+        return False, "returns page names no number of days" + (" near a return word" if strict else "")
+    if strict:
+        cost = _near(CURRENCY_RE, _SHIP_WORDS, text) or _FREE.search(text)
+        time_ = _near(_TIME, _SHIP_WORDS, text)
+    else:
+        cost = CURRENCY_RE.search(text) or _FREE.search(text)
+        time_ = _TIME.search(text) if _SHIP_WORDS.search(text) else None
     hit = cost or time_
     if hit:
         what = "cost" if cost else "delivery time"
         return True, f"shipping page gives a {what}: '{collapse(text[max(0, hit.start() - 50) : hit.end() + 50], 120)}'"
-    return False, "shipping page gives no cost and no delivery time"
+    return False, "shipping page gives no cost and no delivery time" + (" near a shipping word" if strict else "")
 
 
 def _judge_policy(kind: str, pages: list[Resp]) -> tuple[str, str, list[Evidence]]:
     if not pages:
-        return FAIL, f"no {kind} page linked from the home page, footer or product pages", []
+        return FAIL, f"no {kind} page, and no FAQ, Terms or Legal page, linked from the home page, footer or product pages", []
     ev: list[Evidence] = []
     unreadable = 0
     rate_limited = 0
@@ -491,7 +515,10 @@ def _judge_policy(kind: str, pages: list[Resp]) -> tuple[str, str, list[Evidence
             ev.append(_ev(r, f"only {len(text)} characters of readable text (image or script page?)"))
             first_fail = first_fail or f"{kind} page has almost no readable text"
             continue
-        ok, note = policy_text_ok(kind, text)
+        via = r.memo.get("via")
+        ok, note = policy_text_ok(kind, text, strict=bool(via))
+        if via:
+            note = f"{via} page (no {kind} page linked) " + note.removeprefix(f"{kind} page ")
         ev.append(_ev(r, note))
         if ok:
             return PASS, note, ev
@@ -564,6 +591,10 @@ def listing_cards(html: str, base: str, limit: int = config.LISTING_CARD_LIMIT) 
     return list(cards.values())
 
 
+_BEHIND_CLICK = re.compile(r"select\s+(?:a\s+)?size|choose\s+(?:a\s+)?(?:size|option)|\badd\b|quick\s*(?:add|view|shop)",
+                           re.IGNORECASE)
+
+
 def check_listing(snap: Snapshot) -> CheckResult:
     cid, key, name = 7, "listing_facts", "Facts on the search or listing page"
     hidden = _hidden(cid, key, name, snap)
@@ -587,12 +618,16 @@ def check_listing(snap: Snapshot) -> CheckResult:
                        [_ev(r, f"{len(cards)} cards")])
     complete = 0
     with_price = 0
+    with_stock = 0
+    hidden = 0
     notes = []
     for text in cards:
         price = CURRENCY_RE.search(text)
         stock = STOCK_WORDS_RE.search(text)
         sizes = len(set(SIZE_TOKEN_RE.findall(text))) >= 2
         with_price += bool(price)
+        with_stock += bool(stock or sizes)
+        hidden += bool(_BEHIND_CLICK.search(text)) and not (stock or sizes)
         ok = bool(price and (stock or sizes))
         complete += ok
         if len(notes) < 3:
@@ -600,7 +635,11 @@ def check_listing(snap: Snapshot) -> CheckResult:
     share = complete / len(cards)
     status = PASS if share > config.LISTING_PASS_SHARE else FAIL
     reason = (f"{complete} of {len(cards)} product cards show price and stock or sizes in the raw HTML "
-              f"({with_price} show a price). {snap.listing_note}").strip()
+              f"({with_price} show a price, {with_stock} show stock or sizes).")
+    if hidden:
+        reason += (f" On {hidden} cards the sizes sit behind a button such as 'Select Size' or 'Add', "
+                   "so a plain agent cannot see them.")
+    reason = f"{reason} {snap.listing_note}".strip()
     return _result(cid, key, name, status, reason, [_ev(r, n) for n in notes], pages_passed=complete, pages_checked=len(cards))
 
 

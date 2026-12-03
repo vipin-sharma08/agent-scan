@@ -9,10 +9,10 @@ agentscan checks what a plain AI agent (no browser, no JS) can read on an online
 - README.md has Windows and Mac steps, every command, the hand check and privacy.
 - Install: update pip and setuptools in the venv first, or jstyleson fails to build.
 
-## Open questions (ask the user, do not choose)
-1. store_b links only "FAQs" and "Legal", so check 6 fails. Follow FAQ, Legal or Terms links as a fallback?
-2. A product check can pass on 1 judged page when 2 are unknown. Require 2 judged pages, else unknown?
-3. Listing cards on both Shopify stores show price but no stock or sizes. Current rule fails them. Keep?
+## Decided (3 Dec 2026, see BUILD_LOG.md)
+- Check 6 reads up to 2 FAQ, Terms or Legal pages when no shipping or returns link exists, with stricter matching.
+- Product checks need at least 2 judged pages, else unknown.
+- Check 7 keeps failing price-only cards; the reason says sizes sit behind a button.
 
 ## Next (on the user's laptop only; the cloud must not request real stores)
 1. `agentscan save-fixtures <url> store_a` (and store_b, store_c). Hand-check each manifest "expected", then `pytest`.

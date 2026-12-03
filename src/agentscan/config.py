@@ -27,6 +27,9 @@ WORKERS = 5  # stores scanned in parallel. Each host still gets 1 request per MI
 
 # Method
 PAGES_PER_STORE = 3  # product pages sampled
+MIN_JUDGED_PAGES = 2  # a product check needs at least 2 judged pages, else unknown
+POLICY_FALLBACK_PAGES = 2  # FAQ, Terms or Legal pages read when no shipping or returns link exists
+POLICY_NEAR_CHARS = 150  # on those pages a number must sit this close to a shipping or return word
 MIN_RUN_GAP_S = 3600  # runs must be at least an hour apart
 RUNS_PER_STORE = 3  # a check fails only if it fails in 2 of 3 runs
 LISTING_MIN_CARDS = 3
