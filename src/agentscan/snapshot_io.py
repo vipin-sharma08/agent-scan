@@ -63,6 +63,7 @@ def save_snapshot(snap: Snapshot, folder: Path) -> Path:
             kind: [_entry(r, folder, f"{kind}_{i}") for i, r in enumerate(rs, 1)] for kind, rs in snap.policies.items()
         },
         "listing": _entry(snap.listing, folder, "listing"),
+        "ucp": _entry(snap.ucp, folder, "ucp"),
         "product_note": snap.product_note,
         "listing_note": snap.listing_note,
     }
@@ -113,6 +114,7 @@ def load_snapshot_from(manifest: dict[str, Any], folder: Path) -> Snapshot:
         product_note=manifest.get("product_note", ""),
         policies={k: [r for r in (_resp(e, folder) for e in v) if r is not None] for k, v in manifest.get("policies", {}).items()},
         listing=_resp(manifest.get("listing"), folder),
+        ucp=_resp(manifest.get("ucp"), folder),
         listing_note=manifest.get("listing_note", ""),
     )
 

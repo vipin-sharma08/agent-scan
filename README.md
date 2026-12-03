@@ -2,7 +2,7 @@
 
 agentscan checks what a plain AI agent can read on an online store. A plain agent has no browser and runs no JavaScript. It reads the raw HTML, like most shopping agents do today.
 
-It runs 8 checks on each store:
+It runs 9 checks on each store:
 
 | # | Check | Pass means |
 |---|---|---|
@@ -14,6 +14,7 @@ It runs 8 checks on each store:
 | 6 | Shipping and returns | Returns page gives a number of days and shipping page gives a cost or a delivery time, as text. With no shipping or returns link, it reads up to 2 FAQ, Terms or Legal pages, where the number must sit near a shipping or return word. |
 | 7 | Listing facts | More than half of the product cards on a search or listing page show price and stock or sizes. A price alone is not enough: an agent cannot tell if your size is in stock. |
 | 8 | Phone-OTP signal | A known phone-code checkout widget is in the page. A signal, never scored. |
+| 9 | Agent protocol (UCP) | The store publishes a Universal Commerce Protocol profile at /.well-known/ucp, so agents can find its checkout API. A signal, never scored. |
 
 Each result is pass, fail, unknown or blocked, with the URL, the HTTP status and the exact snippet as evidence. Unknown never counts as a fail.
 
@@ -113,6 +114,14 @@ agentscan agreement data/pilot.csv --handcheck out/handcheck.csv
 
 Writes `out/agreement.md`.
 
+**drafts**: write cold email drafts from the saved runs, one per store with something to fix. Rules, no model. Nothing is sent.
+
+```
+agentscan drafts data/pilot.csv
+```
+
+Writes `out/pilot_drafts.md` and `out/pilot_drafts.csv`. A draft only uses findings that held in 2 of 3 runs, at most 2 of them, with the evidence next to it. Product facts and the listing page come first, because that is where agents fail most often (CartTrace-100k). Fill in `{first_name}` and `{sender}`, check each claim against the evidence, then send it yourself.
+
 **save-fixtures**: save the exact pages our agent received from one store, as test fixtures. Use store_a, store_b, store_c as names, never the brand.
 
 ```
@@ -125,7 +134,7 @@ This writes `tests/fixtures/real/store_a/`. `pytest` then checks that the code s
 
 1. After 3 runs, open `out/handcheck.csv`. It does not show the tool's answers.
 2. For each row, look where `where_to_look` says, the way `how_to_check` says. Use view-source, not the normal page, because the agent sees the source.
-3. Write `pass`, `fail` or `unknown` in `my_result`. For check 8 write `otp` or `no_otp` (`signal` or `no_signal` also work).
+3. Write `pass`, `fail` or `unknown` in `my_result`. For check 8 write `otp` or `no_otp` (`signal` or `no_signal` also work). For check 9 write `signal` or `no_signal`.
 4. Run `agentscan agreement data/pilot.csv`.
 
 Rows where you or the tool say unknown are left out. Blocked from the tool counts as fail. If you run `report` again after you started filling the sheet, it writes `handcheck_new.csv` and leaves your sheet alone.

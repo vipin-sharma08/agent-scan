@@ -46,8 +46,11 @@ def _scan(brand: str, run_id: str, statuses: dict[int, str]) -> StoreScan:
                     [Evidence(f"https://{brand}.example/", 200, "note")])
         for cid, key, name, _ in CHECKS
     ]
-    if 8 not in statuses:
-        checks[7].status = NO_SIGNAL
+    for cid in (8, 9):
+        if cid not in statuses:
+            checks[cid - 1].status = NO_SIGNAL
+    if statuses.get(8) == SIGNAL:
+        checks[7].info = {"vendors": ["GoKwik"]}
     return StoreScan(brand=brand, domain=f"{brand}.example", run_id=run_id, platform="Shopify",
                      started_at=f"2026-12-0{run_id[-1]}T10:00:00+00:00", seconds=30.0, requests=10, checks=checks,
                      product_urls=[f"https://{brand}.example/products/a"], listing_url=f"https://{brand}.example/collections/all")
@@ -105,11 +108,11 @@ def test_report_then_handcheck_then_agreement(workspace):
     assert "store_a" not in public and "Brand 01" in public
 
     results = _read(out / "pilot_results.csv")
-    assert len(results) == 3 * 2 * 8
+    assert len(results) == 3 * 2 * 9
 
     sheet = out / "handcheck.csv"
     rows = _read(sheet)
-    assert len(rows) == 2 * 8
+    assert len(rows) == 2 * 9
     assert all(r["my_result"] == "" for r in rows)  # blind sheet
 
     answers = {(b, c): "pass" for b in ("store_a", "store_b") for c in range(1, 8)}

@@ -11,6 +11,7 @@ PASS, FAIL, UNKNOWN, BLOCKED = "pass", "fail", "unknown", "blocked"
 SIGNAL, NO_SIGNAL = "signal", "no_signal"
 
 SCORED_CHECKS = (1, 2, 3, 4, 5, 6, 7)
+SIGNAL_CHECKS = (8, 9)  # reported as signal / no_signal, never scored
 
 
 @dataclass

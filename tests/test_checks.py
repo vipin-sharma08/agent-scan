@@ -524,4 +524,5 @@ def test_full_scan_on_fake_shopify_store():
     assert scan.listing_url == BASE + "/collections/all"
     assert "/search" in snap.listing_note and "robots" in snap.listing_note
     assert not any(p in u for u in fetcher.asked for p in ("/cart", "/checkout", "/account"))
-    assert scan.requests == len(fetcher.asked)
+    # Only real requests count: the robots-skipped /search is not one.
+    assert scan.requests == fetcher.request_count == len(fetcher.asked) - 1

@@ -11,10 +11,10 @@ from typing import Any
 
 from . import config
 from .checks import CHECKS
-from .models import BLOCKED, FAIL, NO_SIGNAL, PASS, SCORED_CHECKS, SIGNAL, UNKNOWN, StoreRow, StoreScan
+from .models import BLOCKED, FAIL, NO_SIGNAL, PASS, SCORED_CHECKS, SIGNAL, SIGNAL_CHECKS, UNKNOWN, StoreRow, StoreScan
 
 CHECK_NAMES = {cid: name for cid, _, name, _ in CHECKS}
-SHORT = {1: "Gets in", 2: "Schema", 3: "Price", 4: "Stock", 5: "Variants", 6: "Ship+returns", 7: "Listing", 8: "OTP signal"}
+SHORT = {1: "Gets in", 2: "Schema", 3: "Price", 4: "Stock", 5: "Variants", 6: "Ship+returns", 7: "Listing", 8: "OTP signal", 9: "UCP"}
 
 
 # ---------- the 2-of-3 rule ----------
@@ -25,7 +25,7 @@ def final_status(statuses: list[str], check_id: int) -> str:
     if not statuses:
         return UNKNOWN
     need = max(1, math.ceil(2 * len(statuses) / 3))
-    if check_id == 8:
+    if check_id in SIGNAL_CHECKS:
         if statuses.count(SIGNAL) >= need:
             return SIGNAL
         if NO_SIGNAL in statuses or SIGNAL in statuses:
@@ -52,7 +52,7 @@ class Agg:
         if not self.statuses:
             return 0.0
         target = self.final
-        if self.check_id != 8 and target == FAIL:
+        if self.check_id not in SIGNAL_CHECKS and target == FAIL:
             same = sum(s in (FAIL, BLOCKED) for s in self.statuses)
         else:
             same = sum(s == target for s in self.statuses)
@@ -149,8 +149,9 @@ def write_results_csv(rows: list[StoreRow], runs: list[dict[str, Any]], path: Pa
 
 def _cell(agg: Agg, beta: set[int]) -> str:
     f = agg.final
-    if agg.check_id == 8:
-        text = {SIGNAL: "signal", NO_SIGNAL: "-", UNKNOWN: "?"}.get(f, f)
+    if agg.check_id in SIGNAL_CHECKS:
+        word = "UCP" if agg.check_id == 9 else "signal"
+        text = {SIGNAL: word, NO_SIGNAL: "-", UNKNOWN: "?"}.get(f, f)
     else:
         text = {PASS: "pass", FAIL: "FAIL", BLOCKED: "BLOCKED", UNKNOWN: "?"}.get(f, f)
         if agg.check_id in beta:
@@ -178,7 +179,8 @@ def report_md(summaries: list[StoreSummary], runs: list[dict[str, Any]], public:
         "`*` = the runs did not all agree. `?` = unknown (never counts as a fail). "
         "BLOCKED = the store refused our agent; it counts as evaluated, not passed.",
         f"Score = passes / checks evaluated, with coverage. Check 8 is a signal, not scored: "
-        f"\"{config.OTP_LABEL}\". Average seconds per store per run: {avg}.",
+        f"\"{config.OTP_LABEL}\". Check 9 (UCP) is a signal too: the store publishes a checkout API "
+        f"profile for agents. Average seconds per store per run: {avg}.",
     ]
     if beta:
         notes.append(f"Beta checks left out of the score: {', '.join(str(b) for b in sorted(beta))}.")
@@ -210,7 +212,10 @@ HOW_TO = {
     7: "view-source: the listing URL. More than half of the first 8 product cards show price and stock or sizes in the source = pass.",
     8: "Add any product to cart, go to checkout, stop before paying. Asked for a phone number and a one-time code = otp. Not asked = no_otp.",
 }
-ALLOWED = {**{c: "pass / fail / unknown" for c in SCORED_CHECKS}, 8: "otp / no_otp / unknown"}
+HOW_TO[9] = ("Open https://<store>/.well-known/ucp in a browser. JSON with a \"ucp\" key = signal. "
+             "A 404 or a normal page = no_signal.")
+ALLOWED = {**{c: "pass / fail / unknown" for c in SCORED_CHECKS}, 8: "otp / no_otp / unknown",
+           9: "signal / no_signal / unknown"}
 
 
 def _where(s: StoreSummary, cid: int) -> str:
@@ -227,6 +232,8 @@ def _where(s: StoreSummary, cid: int) -> str:
         return " ".join(latest.policy_urls) or f"{home} (look for shipping and returns links in the footer)"
     if cid == 7:
         return latest.listing_url or "(no listing page was found)"
+    if cid == 9:
+        return f"{home.rstrip('/')}{config.UCP_PATH}"
     return home
 
 
