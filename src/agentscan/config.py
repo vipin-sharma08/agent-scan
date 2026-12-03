@@ -80,6 +80,7 @@ OTP_MARKERS = {
     "Shiprocket Checkout": ("shiprocketcheckout", "shiprocket-checkout", "fastrr", "checkout.shiprocket"),
     "Simpl": ("getsimpl.com", "simpl-checkout", "simplpay"),
 }
+UCP_PATH = "/.well-known/ucp"  # Universal Commerce Protocol profile (ucp.dev). One GET, robots.txt still applies.
 OTP_LABEL = "likely asks for a phone code before payment; needs a real agent run to confirm"
 
 # Words that mark a product as a gift card or a bundle. These are skipped when sampling.

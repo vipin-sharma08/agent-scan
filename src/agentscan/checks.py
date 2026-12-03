@@ -1,4 +1,4 @@
-"""The 8 checks. Each one reads a Snapshot and returns a CheckResult.
+"""The 9 checks. Each one reads a Snapshot and returns a CheckResult.
 
 Rules for every check:
 - pass, fail or unknown, with evidence: URL, HTTP status, and the exact snippet or the reason.
@@ -11,6 +11,7 @@ Rules for every check:
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -65,6 +66,7 @@ class Snapshot:
     policies: dict[str, list[Resp]] = field(default_factory=lambda: {"shipping": [], "returns": []})
     listing: Resp | None = None
     listing_note: str = ""
+    ucp: Resp | None = None  # /.well-known/ucp
 
 
 # ---------- shared helpers ----------
@@ -656,9 +658,52 @@ def check_otp_signal(snap: Snapshot) -> CheckResult:
         for vendor, snippet in find_otp_markers(r.text):
             found.setdefault(vendor, _ev(r, f"{vendor} marker: {snippet}"))
     if found:
-        return _result(cid, key, name, SIGNAL, f"{', '.join(found)} found. {config.OTP_LABEL}", list(found.values()))
+        return _result(cid, key, name, SIGNAL, f"{', '.join(found)} found. {config.OTP_LABEL}", list(found.values()),
+                       info={"vendors": list(found)})
     return _result(cid, key, name, NO_SIGNAL, f"no known phone-code checkout widget in the raw HTML of {len(pages)} pages. "
                    "Some checkouts load only on the cart page, which we never request.", [_ev(pages[0], "no marker")])
+
+
+# ---------- 9. Agent protocol (UCP) signal ----------
+
+
+def _names(caps) -> list[str]:
+    """Capability names from a UCP profile. Newer profiles use a dict, older ones a list of {name}."""
+    if isinstance(caps, dict):
+        return [str(k) for k in caps]
+    if isinstance(caps, list):
+        return [str(c.get("name")) for c in caps if isinstance(c, dict) and c.get("name")]
+    return []
+
+
+def check_protocol(snap: Snapshot) -> CheckResult:
+    cid, key, name = 9, "agent_protocol", "Agent protocol (UCP) signal"
+    r = snap.ucp
+    if r is None:
+        return _result(cid, key, name, UNKNOWN, f"{config.UCP_PATH} was not requested (home page not read)", [])
+    if r.skipped or r.error or r.rate_limited or r.blocked:
+        why = RATE_LIMITED if r.rate_limited else (r.block_reason if r.blocked else r.short())
+        return _result(cid, key, name, UNKNOWN, f"{config.UCP_PATH} not read: {why}", [_ev(r, why)])
+    data = None
+    if r.status == 200:
+        try:
+            data = json.loads(r.text)
+        except (json.JSONDecodeError, ValueError):
+            data = None
+    profile = data.get("ucp") if isinstance(data, dict) else None
+    if not isinstance(profile, dict):
+        return _result(cid, key, name, NO_SIGNAL, f"no UCP profile at {config.UCP_PATH} ({r.short()}). "
+                       "Agents that speak UCP cannot find a checkout API for this store.", [_ev(r, r.short())])
+    services = profile.get("services") if isinstance(profile.get("services"), dict) else {}
+    transports = sorted({str(s.get("transport")) for v in services.values() if isinstance(v, list)
+                         for s in v if isinstance(s, dict) and s.get("transport")})
+    caps = _names(profile.get("capabilities"))
+    checkout = any(c.endswith(".checkout") for c in caps)
+    reason = (f"publishes a UCP profile (version {profile.get('version', '?')}; "
+              f"transports: {', '.join(transports) or 'none listed'}; "
+              f"{'checkout offered' if checkout else 'no checkout capability'})")
+    return _result(cid, key, name, SIGNAL, reason, [_ev(r, collapse(r.text, 200))],
+                   info={"transports": transports, "capabilities": caps})
 
 
 # ---------- run all ----------
@@ -672,6 +717,7 @@ CHECKS = [
     (6, "shipping_returns", "Shipping and returns stated", check_policies),
     (7, "listing_facts", "Facts on the search or listing page", check_listing),
     (8, "otp_signal", "Phone-OTP checkout signal", check_otp_signal),
+    (9, "agent_protocol", "Agent protocol (UCP) signal", check_protocol),
 ]
 
 

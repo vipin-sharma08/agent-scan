@@ -46,8 +46,10 @@ class _Counter:
         self.n = 0
 
     def get(self, url: str) -> Resp:
-        self.n += 1
-        return self.fetcher.get(url)
+        r = self.fetcher.get(url)
+        if not r.skipped:  # a URL robots.txt or the never-path rule kept us from is not a request
+            self.n += 1
+        return r
 
 
 def _sample_products(get, snap: Snapshot, notes: list[str]) -> list[Candidate]:
@@ -193,6 +195,7 @@ def scan_store(fetcher: FetcherLike, row: StoreRow, run_id: str) -> tuple[StoreS
         snap.policies = _fetch_policies(get.get, snap)
         listing_notes: list[str] = []
         snap.listing = _fetch_listing(get.get, snap, listing_notes)
+        snap.ucp = get.get(base + config.UCP_PATH)
 
     checks = run_checks(snap)
     scan = StoreScan(

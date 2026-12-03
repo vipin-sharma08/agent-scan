@@ -1,4 +1,4 @@
-"""Command line: agentscan scan | report | agreement | check | save-fixtures"""
+"""Command line: agentscan scan | report | agreement | drafts | check | save-fixtures"""
 
 from __future__ import annotations
 
@@ -146,6 +146,27 @@ def agreement_cmd(
     p["agreement"].write_text(text, encoding="utf-8")
     print(text)
     print(f"Wrote {p['agreement']}")
+
+
+@app.command()
+def drafts(
+    csv_path: Path = typer.Argument(Path("data/pilot.csv")),
+    out: Path = typer.Option(Path("out")),
+) -> None:
+    """Write cold email drafts from the saved runs. Rules only, no model. Nothing is sent."""
+    from .outreach import write_drafts
+
+    rows = load_rows(csv_path)
+    runs = load_runs(out, csv_path.stem)
+    if len(runs) < config.RUNS_PER_STORE:
+        print(f"{len(runs)} of {config.RUNS_PER_STORE} runs saved. Drafts use results that held in 2 of 3 runs, "
+              "so finish the runs first.")
+        raise typer.Exit(1)
+    csv_out, md_out = out / f"{csv_path.stem}_drafts.csv", out / f"{csv_path.stem}_drafts.md"
+    n, skipped = write_drafts(summarise(rows, runs), csv_out, md_out)
+    print(f"Wrote {n} drafts to {md_out} and {csv_out}. Nothing was sent.")
+    if skipped:
+        print("No draft for: " + ", ".join(skipped))
 
 
 def _print_scan(scan: StoreScan) -> None:
