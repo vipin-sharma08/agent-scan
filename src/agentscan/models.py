@@ -25,6 +25,7 @@ class Resp:
     content_type: str = ""
     fetched_at: str = ""
     elapsed_s: float = 0.0
+    rate_limit_wait_s: float = 0.0  # seconds spent waiting after an HTTP 429 before asking again
     error: str | None = None  # network error text
     skipped: str | None = None  # why we did not request it (robots, never-path)
     block_vendor: str | None = None  # set when the store refused our agent
@@ -35,6 +36,11 @@ class Resp:
     @property
     def blocked(self) -> bool:
         return self.block_reason is not None
+
+    @property
+    def rate_limited(self) -> bool:
+        """HTTP 429: the store's speed limit, still there after we waited and asked once more."""
+        return self.status == 429
 
     @property
     def is_html(self) -> bool:

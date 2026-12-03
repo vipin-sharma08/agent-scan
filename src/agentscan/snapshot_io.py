@@ -18,7 +18,7 @@ from .robots import Robots
 
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE = re.compile(r"(?<![\w/=.-])(?:\+91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?![\w-])")
-_KEEP_HEADERS = ("content-type", "server", "x-shopid", "x-shopify-stage", "cf-mitigated", "cf-ray", "x-wix-request-id", "location")
+_KEEP_HEADERS = ("content-type", "server", "x-shopid", "x-shopify-stage", "cf-mitigated", "cf-ray", "x-wix-request-id", "location", "retry-after")
 
 
 def scrub(text: str) -> str:

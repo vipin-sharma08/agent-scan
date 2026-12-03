@@ -25,7 +25,7 @@ from .discover import (
     search_word,
 )
 from .fetcher import FetcherLike, host_of, now_iso
-from .htmlx import extract_links, page_title, visible_text
+from .htmlx import extract_links, main_text, page_title
 from .models import UNKNOWN, CheckResult, Resp, StoreRow, StoreScan
 
 
@@ -114,7 +114,7 @@ def _fetch_policies(get, snap: Snapshot) -> dict[str, list[Resp]]:
             else:
                 r = seen[url] = get(url)
             fetched[kind].append(r)
-            if r.real_html and policy_text_ok(kind, visible_text(r.text))[0]:
+            if r.real_html and policy_text_ok(kind, main_text(r.text))[0]:
                 break  # good enough, no need to fetch the second link
     return fetched
 

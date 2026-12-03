@@ -5,6 +5,8 @@ Rules for every check:
 - unknown never counts as a fail.
 - if the store refused our agent, the result is "blocked". That is a result, not unknown.
 - product-page checks pass if 2 of 3 pages pass.
+- an HTTP 429 that lasts after waiting is "blocked" on the home page and "unknown" on any other page.
+  A 429 on page 5 measures how many pages we asked for, not whether an agent can read the store.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from .htmlx import (
     extract_structured,
     find_price_meta,
     find_price_text,
+    main_text,
     price_only_in_scripts,
     snippet_around,
     visible_text,
@@ -79,6 +82,15 @@ def _vis(r: Resp) -> str:
     return r.memo["vis"]
 
 
+RATE_LIMITED = "rate limited: HTTP 429 even after waiting, so not judged"
+
+
+def _main(r: Resp) -> str:
+    if "main" not in r.memo:
+        r.memo["main"] = main_text(r.text)
+    return r.memo["main"]
+
+
 def _ev(r: Resp, note: str) -> Evidence:
     return Evidence(url=r.url, status=r.status, note=collapse(note, 260))
 
@@ -117,7 +129,8 @@ def _combine(cid: int, key: str, name: str, verdicts: list[PageVerdict], what: s
     evaluated = passes + fails + blocked
     ev = [_ev(v.resp, f"{v.status.upper()}: {v.note}") for v in verdicts]
     if evaluated == 0:
-        return _result(cid, key, name, UNKNOWN, f"no product page could be judged ({unknown} unknown)", ev,
+        whys = "; ".join(dict.fromkeys(v.note for v in verdicts))
+        return _result(cid, key, name, UNKNOWN, f"no product page could be judged ({unknown} unknown: {whys})", ev,
                        pages_passed=0, pages_checked=0)
     need = max(1, math.ceil(2 * evaluated / 3))
     if passes >= need:
@@ -141,6 +154,8 @@ def _product_check(snap: Snapshot, cid: int, key: str, name: str, what: str, jud
     for r in snap.products:
         if r.skipped:
             verdicts.append(PageVerdict(UNKNOWN, r, r.short()))
+        elif r.rate_limited:
+            verdicts.append(PageVerdict(UNKNOWN, r, RATE_LIMITED))
         elif r.blocked:
             verdicts.append(PageVerdict(BLOCKED, r, r.block_reason or "blocked"))
         elif not r.real_html:
@@ -185,9 +200,11 @@ def _robots_sentence(summary: dict[str, dict]) -> str:
     return "robots.txt for AI bots: " + "; ".join(parts)
 
 
-def _gets_in_status(r: Resp) -> tuple[str, str]:
+def _gets_in_status(r: Resp, is_home: bool = False) -> tuple[str, str]:
     if r.skipped:
         return UNKNOWN, r.short()
+    if r.rate_limited and not is_home:
+        return UNKNOWN, RATE_LIMITED
     if r.blocked:
         return BLOCKED, r.block_reason or "blocked"
     if r.error:
@@ -207,7 +224,7 @@ def check_gets_in(snap: Snapshot) -> CheckResult:
     home = snap.home
     if home is None:
         return _result(cid, key, name, UNKNOWN, "home page was not fetched", [], info=info)
-    h_status, h_note = _gets_in_status(home)
+    h_status, h_note = _gets_in_status(home, is_home=True)
     ev = [_ev(home, f"home: {h_note}")]
     if snap.robots_resp is not None:
         ev.append(_ev(snap.robots_resp, sentence))
@@ -226,7 +243,7 @@ def check_gets_in(snap: Snapshot) -> CheckResult:
         ev.append(_ev(r, f"product {i}: {note}"))
     judged = [s for s in results if s != UNKNOWN]
     if not judged:
-        return _result(cid, key, name, UNKNOWN, f"no product page was requested. {sentence}", ev, info=info)
+        return _result(cid, key, name, UNKNOWN, f"no product page could be judged. {sentence}", ev, info=info)
     passes, blocked = judged.count(PASS), judged.count(BLOCKED)
     need = max(1, math.ceil(2 * len(judged) / 3))
     if passes >= need:
@@ -306,12 +323,33 @@ def check_stock(snap: Snapshot) -> CheckResult:
 _VARIANT_NAME = re.compile(r"option|variant|size|colou?r|shade|fit|\bid\b", re.IGNORECASE)
 _NOT_VARIANT = re.compile(r"quantity|qty|country|currency|language|sort|filter|locale|selling_plan|purchase|subscription|shipping|payment|province", re.IGNORECASE)
 _SOLD = re.compile(r"sold[\s-]*out|unavailable|out of stock|soldout", re.IGNORECASE)
+# Attributes a theme uses to state stock on each option, e.g. data-available="false".
+_STOCK_ATTRS = ("data-available", "data-availability", "data-in-stock", "data-instock")
+_NO_STOCK = {"false", "0", "no", "outofstock"}
+
+
+def _option_state(node) -> tuple[bool, bool]:
+    """(marked unavailable, states availability) from the option's own attributes."""
+    attrs = node.attributes
+    stated = False
+    marked = "disabled" in attrs
+    aria = attrs.get("aria-disabled")
+    if aria is not None:
+        stated = True
+        marked = marked or aria.strip().lower() == "true"
+    for a in _STOCK_ATTRS:
+        if a in attrs:
+            stated = True
+            value = (attrs.get(a) or "").strip().lower().rsplit("/", 1)[-1].replace("_", "").replace("-", "")
+            marked = marked or value in _NO_STOCK
+    return marked, stated or marked
 
 
 @dataclass
 class _VariantMarkup:
     options: int = 0
     marked: int = 0
+    stated: int = 0  # options whose attributes state availability, in stock or not
     example: str = ""
 
 
@@ -319,10 +357,10 @@ def _markup_variants(html: str) -> _VariantMarkup:
     tree = HTMLParser(html)
     best = _VariantMarkup()
 
-    def consider(n: int, marked: int, example: str) -> None:
+    def consider(n: int, marked: int, stated: int, example: str) -> None:
         nonlocal best
-        if n >= 2 and (n > best.options or (n == best.options and marked > best.marked)):
-            best = _VariantMarkup(n, marked, example)
+        if n >= 2 and (n, marked, stated) > (best.options, best.marked, best.stated):
+            best = _VariantMarkup(n, marked, stated, example)
 
     for sel in tree.css("select"):
         ident = " ".join(filter(None, [sel.attributes.get("name"), sel.attributes.get("id"), sel.attributes.get("class")]))
@@ -334,8 +372,10 @@ def _markup_variants(html: str) -> _VariantMarkup:
             if o.attributes.get("value") in (None, "") or re.match(r"(select|choose|pick)\b", text, re.IGNORECASE):
                 continue
             real.append((o, text))
-        marked = [t for o, t in real if "disabled" in o.attributes or _SOLD.search(t)]
-        consider(len(real), len(marked), collapse(sel.html or "", 200))
+        states = [_option_state(o) for o, _ in real]
+        marked = sum(1 for (o, t), (m, _) in zip(real, states) if m or _SOLD.search(t))
+        stated = sum(1 for (o, t), (m, st) in zip(real, states) if st or _SOLD.search(t))
+        consider(len(real), marked, stated, collapse(sel.html or "", 200))
 
     labels = {}
     for lab in tree.css("label[for]"):
@@ -347,15 +387,17 @@ def _markup_variants(html: str) -> _VariantMarkup:
             continue
         groups.setdefault(gname, []).append(inp)
     for gname, inputs in groups.items():
-        marked = 0
+        marked = stated = 0
         for inp in inputs:
             lab = labels.get(inp.attributes.get("id"))
             blob = " ".join(
                 filter(None, [inp.attributes.get("class"), lab.attributes.get("class") if lab else "", lab.text() if lab else ""])
             )
-            if "disabled" in inp.attributes or _SOLD.search(blob):
-                marked += 1
-        consider(len(inputs), marked, collapse(inputs[0].html or "", 200))
+            m, st = _option_state(inp)
+            sold = bool(_SOLD.search(blob))
+            marked += m or sold
+            stated += st or sold
+        consider(len(inputs), marked, stated, collapse(inputs[0].html or "", 200))
     return best
 
 
@@ -376,6 +418,8 @@ def _judge_variants(r: Resp) -> tuple[str, str]:
         return PASS, f"{len(schema_states)} variants, each offer states availability. {sd.snippet or ''}"
     if markup.marked > 0:
         return PASS, f"{markup.options} options, {markup.marked} marked sold out or unavailable in the markup: {markup.example}"
+    if markup.options >= 2 and markup.stated == markup.options:
+        return PASS, f"{markup.options} options, each states availability in its attributes (none sold out): {markup.example}"
     return FAIL, (
         f"{max(len(schema_states), markup.options)} variants shown but none states availability "
         f"(schema offers with availability: {sum(1 for s in schema_states if s)} of {len(schema_states)}; "
@@ -420,6 +464,7 @@ def _judge_policy(kind: str, pages: list[Resp]) -> tuple[str, str, list[Evidence
         return FAIL, f"no {kind} page linked from the home page, footer or product pages", []
     ev: list[Evidence] = []
     unreadable = 0
+    rate_limited = 0
     first_fail = ""
     for r in pages:
         if r.skipped == "pdf":
@@ -430,6 +475,10 @@ def _judge_policy(kind: str, pages: list[Resp]) -> tuple[str, str, list[Evidence
             ev.append(_ev(r, r.short()))
             unreadable += 1
             continue
+        if r.rate_limited:
+            ev.append(_ev(r, RATE_LIMITED))
+            rate_limited += 1
+            continue
         if r.blocked:
             ev.append(_ev(r, f"BLOCKED: {r.block_reason}"))
             return BLOCKED, f"the store refused our agent on the {kind} page", ev
@@ -437,7 +486,7 @@ def _judge_policy(kind: str, pages: list[Resp]) -> tuple[str, str, list[Evidence
             ev.append(_ev(r, r.short()))
             unreadable += 1
             continue
-        text = _vis(r)
+        text = _main(r)
         if len(text) < 150:
             ev.append(_ev(r, f"only {len(text)} characters of readable text (image or script page?)"))
             first_fail = first_fail or f"{kind} page has almost no readable text"
@@ -449,6 +498,8 @@ def _judge_policy(kind: str, pages: list[Resp]) -> tuple[str, str, list[Evidence
         first_fail = first_fail or note
     if first_fail:
         return FAIL, first_fail, ev
+    if rate_limited:
+        return UNKNOWN, f"{kind} page {RATE_LIMITED}", ev
     return UNKNOWN, f"the {kind} page could not be read ({unreadable} tried)", ev
 
 
@@ -521,6 +572,8 @@ def check_listing(snap: Snapshot) -> CheckResult:
     r = snap.listing
     if r is None:
         return _result(cid, key, name, UNKNOWN, f"no listing page could be fetched. {snap.listing_note}".strip(), [])
+    if r.rate_limited:
+        return _result(cid, key, name, UNKNOWN, f"listing page {RATE_LIMITED}", [_ev(r, RATE_LIMITED)])
     if r.blocked:
         return _result(cid, key, name, BLOCKED, f"the store refused our agent on the listing page ({r.block_reason})",
                        [_ev(r, r.block_reason or "blocked")])
