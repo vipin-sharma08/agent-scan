@@ -14,15 +14,22 @@ USER_AGENT = f"agentscan/{VERSION} (+{REPO_URL})"
 ROBOTS_TOKEN = "agentscan"  # the product token that robots.txt rules are matched against
 
 # Politeness
-MIN_GAP_S = 2.0  # at most 1 request per 2 seconds per host
+MIN_GAP_S = 6.0  # at most 1 request per 6 seconds per host. At 1 per 2 s Shopify sent 429 after about 4 pages.
 TIMEOUT_S = 15.0
-RETRIES = 1  # one retry on network errors only
+RETRIES = 1  # one retry on network errors
+# HTTP 429: wait as long as Retry-After says, then try once more.
+RATE_LIMIT_RETRIES = 1
+RATE_LIMIT_DEFAULT_WAIT_S = 30  # when Retry-After is missing or is a date
+RATE_LIMIT_MAX_WAIT_S = 90  # a longer Retry-After means we do not retry
 MAX_REDIRECTS = 5
 MAX_BODY_BYTES = 3_000_000
 WORKERS = 5  # stores scanned in parallel. Each host still gets 1 request per MIN_GAP_S.
 
 # Method
 PAGES_PER_STORE = 3  # product pages sampled
+MIN_JUDGED_PAGES = 2  # a product check needs at least 2 judged pages, else unknown
+POLICY_FALLBACK_PAGES = 2  # FAQ, Terms or Legal pages read when no shipping or returns link exists
+POLICY_NEAR_CHARS = 150  # on those pages a number must sit this close to a shipping or return word
 MIN_RUN_GAP_S = 3600  # runs must be at least an hour apart
 RUNS_PER_STORE = 3  # a check fails only if it fails in 2 of 3 runs
 LISTING_MIN_CARDS = 3
@@ -31,9 +38,11 @@ LISTING_PASS_SHARE = 0.5  # more than half of the cards need price and stock or 
 GATE_OVERALL = 0.90
 GATE_PER_CHECK = 0.80
 
-# Models. The code runs without a key. A model is used for two jobs only:
-# (a) pulling brand, site, round, amount and date out of funding articles, (b) drafting openers.
-# Phase 1 uses no model at all.
+# Models. Scans and checks never use a model: they must be repeatable and hand-checkable.
+# Claude is used for two writing jobs, both optional (see llm.py):
+# (a) Haiku pulls brand, site, round, amount and date out of funding articles (`agentscan leads`),
+# (b) Sonnet rewrites rule drafts (`agentscan drafts --polish`).
+# Jev (TypeSafe AI) makes the yes/no calls around them (see jev.py).
 MODEL_EXTRACT = "claude-haiku-5-5"
 MODEL_DRAFT = "claude-sonnet-5-5"
 
@@ -73,6 +82,7 @@ OTP_MARKERS = {
     "Shiprocket Checkout": ("shiprocketcheckout", "shiprocket-checkout", "fastrr", "checkout.shiprocket"),
     "Simpl": ("getsimpl.com", "simpl-checkout", "simplpay"),
 }
+UCP_PATH = "/.well-known/ucp"  # Universal Commerce Protocol profile (ucp.dev). One GET, robots.txt still applies.
 OTP_LABEL = "likely asks for a phone code before payment; needs a real agent run to confirm"
 
 # Words that mark a product as a gift card or a bundle. These are skipped when sampling.

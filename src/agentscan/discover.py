@@ -147,6 +147,33 @@ def policy_candidates(links: list[Link], base: str) -> dict[str, list[str]]:
     return out
 
 
+_FALLBACK = (("FAQ", re.compile(r"\bfaqs?\b|frequently asked", re.IGNORECASE)),
+             ("Terms", re.compile(r"\bterms\b", re.IGNORECASE)),
+             ("Legal", re.compile(r"\blegal\b", re.IGNORECASE)))
+
+
+def fallback_policy_candidates(links: list[Link], base: str) -> list[tuple[str, str]]:
+    """FAQ, then Terms, then Legal links on the store's own site, as (label, url).
+
+    Used only when the store links no shipping or returns page.
+    """
+    host = urlsplit(base).netloc
+    found: dict[str, tuple[int, int, str]] = {}
+    for link in links:
+        parts = urlsplit(link.href)
+        if parts.netloc != host:
+            continue
+        url = f"{parts.scheme}://{parts.netloc}{parts.path}"
+        for rank, (label, rx) in enumerate(_FALLBACK):
+            if rx.search(link.text) or rx.search(parts.path.replace("-", " ").replace("_", " ")):
+                key = (rank, 0 if link.in_footer else 1, label)
+                if url not in found or key < found[url]:
+                    found[url] = key
+                break
+    ordered = sorted(found.items(), key=lambda kv: kv[1][:2])
+    return [(key[2], url) for url, key in ordered]
+
+
 # ---------- listing page ----------
 
 

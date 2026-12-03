@@ -1,14 +1,17 @@
-"""The 8 checks. Each one reads a Snapshot and returns a CheckResult.
+"""The 9 checks. Each one reads a Snapshot and returns a CheckResult.
 
 Rules for every check:
 - pass, fail or unknown, with evidence: URL, HTTP status, and the exact snippet or the reason.
 - unknown never counts as a fail.
 - if the store refused our agent, the result is "blocked". That is a result, not unknown.
 - product-page checks pass if 2 of 3 pages pass.
+- an HTTP 429 that lasts after waiting is "blocked" on the home page and "unknown" on any other page.
+  A 429 on page 5 measures how many pages we asked for, not whether an agent can read the store.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -27,6 +30,7 @@ from .htmlx import (
     extract_structured,
     find_price_meta,
     find_price_text,
+    main_text,
     price_only_in_scripts,
     snippet_around,
     visible_text,
@@ -62,6 +66,7 @@ class Snapshot:
     policies: dict[str, list[Resp]] = field(default_factory=lambda: {"shipping": [], "returns": []})
     listing: Resp | None = None
     listing_note: str = ""
+    ucp: Resp | None = None  # /.well-known/ucp
 
 
 # ---------- shared helpers ----------
@@ -77,6 +82,15 @@ def _vis(r: Resp) -> str:
     if "vis" not in r.memo:
         r.memo["vis"] = visible_text(r.text)
     return r.memo["vis"]
+
+
+RATE_LIMITED = "rate limited: HTTP 429 even after waiting, so not judged"
+
+
+def _main(r: Resp) -> str:
+    if "main" not in r.memo:
+        r.memo["main"] = main_text(r.text)
+    return r.memo["main"]
 
 
 def _ev(r: Resp, note: str) -> Evidence:
@@ -117,8 +131,13 @@ def _combine(cid: int, key: str, name: str, verdicts: list[PageVerdict], what: s
     evaluated = passes + fails + blocked
     ev = [_ev(v.resp, f"{v.status.upper()}: {v.note}") for v in verdicts]
     if evaluated == 0:
-        return _result(cid, key, name, UNKNOWN, f"no product page could be judged ({unknown} unknown)", ev,
+        whys = "; ".join(dict.fromkeys(v.note for v in verdicts))
+        return _result(cid, key, name, UNKNOWN, f"no product page could be judged ({unknown} unknown: {whys})", ev,
                        pages_passed=0, pages_checked=0)
+    if evaluated < config.MIN_JUDGED_PAGES:
+        return _result(cid, key, name, UNKNOWN,
+                       f"only {evaluated} product page could be judged (need {config.MIN_JUDGED_PAGES}); "
+                       f"{passes} passed, {unknown} unknown", ev, pages_passed=passes, pages_checked=evaluated)
     need = max(1, math.ceil(2 * evaluated / 3))
     if passes >= need:
         status = PASS
@@ -141,6 +160,8 @@ def _product_check(snap: Snapshot, cid: int, key: str, name: str, what: str, jud
     for r in snap.products:
         if r.skipped:
             verdicts.append(PageVerdict(UNKNOWN, r, r.short()))
+        elif r.rate_limited:
+            verdicts.append(PageVerdict(UNKNOWN, r, RATE_LIMITED))
         elif r.blocked:
             verdicts.append(PageVerdict(BLOCKED, r, r.block_reason or "blocked"))
         elif not r.real_html:
@@ -185,9 +206,11 @@ def _robots_sentence(summary: dict[str, dict]) -> str:
     return "robots.txt for AI bots: " + "; ".join(parts)
 
 
-def _gets_in_status(r: Resp) -> tuple[str, str]:
+def _gets_in_status(r: Resp, is_home: bool = False) -> tuple[str, str]:
     if r.skipped:
         return UNKNOWN, r.short()
+    if r.rate_limited and not is_home:
+        return UNKNOWN, RATE_LIMITED
     if r.blocked:
         return BLOCKED, r.block_reason or "blocked"
     if r.error:
@@ -207,7 +230,7 @@ def check_gets_in(snap: Snapshot) -> CheckResult:
     home = snap.home
     if home is None:
         return _result(cid, key, name, UNKNOWN, "home page was not fetched", [], info=info)
-    h_status, h_note = _gets_in_status(home)
+    h_status, h_note = _gets_in_status(home, is_home=True)
     ev = [_ev(home, f"home: {h_note}")]
     if snap.robots_resp is not None:
         ev.append(_ev(snap.robots_resp, sentence))
@@ -225,8 +248,10 @@ def check_gets_in(snap: Snapshot) -> CheckResult:
         results.append(st)
         ev.append(_ev(r, f"product {i}: {note}"))
     judged = [s for s in results if s != UNKNOWN]
-    if not judged:
-        return _result(cid, key, name, UNKNOWN, f"no product page was requested. {sentence}", ev, info=info)
+    if len(judged) < config.MIN_JUDGED_PAGES:
+        return _result(cid, key, name, UNKNOWN,
+                       f"home page reads fine but only {len(judged)} product page could be judged "
+                       f"(need {config.MIN_JUDGED_PAGES}). {sentence}", ev, info=info)
     passes, blocked = judged.count(PASS), judged.count(BLOCKED)
     need = max(1, math.ceil(2 * len(judged) / 3))
     if passes >= need:
@@ -306,12 +331,33 @@ def check_stock(snap: Snapshot) -> CheckResult:
 _VARIANT_NAME = re.compile(r"option|variant|size|colou?r|shade|fit|\bid\b", re.IGNORECASE)
 _NOT_VARIANT = re.compile(r"quantity|qty|country|currency|language|sort|filter|locale|selling_plan|purchase|subscription|shipping|payment|province", re.IGNORECASE)
 _SOLD = re.compile(r"sold[\s-]*out|unavailable|out of stock|soldout", re.IGNORECASE)
+# Attributes a theme uses to state stock on each option, e.g. data-available="false".
+_STOCK_ATTRS = ("data-available", "data-availability", "data-in-stock", "data-instock")
+_NO_STOCK = {"false", "0", "no", "outofstock"}
+
+
+def _option_state(node) -> tuple[bool, bool]:
+    """(marked unavailable, states availability) from the option's own attributes."""
+    attrs = node.attributes
+    stated = False
+    marked = "disabled" in attrs
+    aria = attrs.get("aria-disabled")
+    if aria is not None:
+        stated = True
+        marked = marked or aria.strip().lower() == "true"
+    for a in _STOCK_ATTRS:
+        if a in attrs:
+            stated = True
+            value = (attrs.get(a) or "").strip().lower().rsplit("/", 1)[-1].replace("_", "").replace("-", "")
+            marked = marked or value in _NO_STOCK
+    return marked, stated or marked
 
 
 @dataclass
 class _VariantMarkup:
     options: int = 0
     marked: int = 0
+    stated: int = 0  # options whose attributes state availability, in stock or not
     example: str = ""
 
 
@@ -319,10 +365,10 @@ def _markup_variants(html: str) -> _VariantMarkup:
     tree = HTMLParser(html)
     best = _VariantMarkup()
 
-    def consider(n: int, marked: int, example: str) -> None:
+    def consider(n: int, marked: int, stated: int, example: str) -> None:
         nonlocal best
-        if n >= 2 and (n > best.options or (n == best.options and marked > best.marked)):
-            best = _VariantMarkup(n, marked, example)
+        if n >= 2 and (n, marked, stated) > (best.options, best.marked, best.stated):
+            best = _VariantMarkup(n, marked, stated, example)
 
     for sel in tree.css("select"):
         ident = " ".join(filter(None, [sel.attributes.get("name"), sel.attributes.get("id"), sel.attributes.get("class")]))
@@ -334,8 +380,10 @@ def _markup_variants(html: str) -> _VariantMarkup:
             if o.attributes.get("value") in (None, "") or re.match(r"(select|choose|pick)\b", text, re.IGNORECASE):
                 continue
             real.append((o, text))
-        marked = [t for o, t in real if "disabled" in o.attributes or _SOLD.search(t)]
-        consider(len(real), len(marked), collapse(sel.html or "", 200))
+        states = [_option_state(o) for o, _ in real]
+        marked = sum(1 for (o, t), (m, _) in zip(real, states) if m or _SOLD.search(t))
+        stated = sum(1 for (o, t), (m, st) in zip(real, states) if st or _SOLD.search(t))
+        consider(len(real), marked, stated, collapse(sel.html or "", 200))
 
     labels = {}
     for lab in tree.css("label[for]"):
@@ -347,15 +395,17 @@ def _markup_variants(html: str) -> _VariantMarkup:
             continue
         groups.setdefault(gname, []).append(inp)
     for gname, inputs in groups.items():
-        marked = 0
+        marked = stated = 0
         for inp in inputs:
             lab = labels.get(inp.attributes.get("id"))
             blob = " ".join(
                 filter(None, [inp.attributes.get("class"), lab.attributes.get("class") if lab else "", lab.text() if lab else ""])
             )
-            if "disabled" in inp.attributes or _SOLD.search(blob):
-                marked += 1
-        consider(len(inputs), marked, collapse(inputs[0].html or "", 200))
+            m, st = _option_state(inp)
+            sold = bool(_SOLD.search(blob))
+            marked += m or sold
+            stated += st or sold
+        consider(len(inputs), marked, stated, collapse(inputs[0].html or "", 200))
     return best
 
 
@@ -376,6 +426,8 @@ def _judge_variants(r: Resp) -> tuple[str, str]:
         return PASS, f"{len(schema_states)} variants, each offer states availability. {sd.snippet or ''}"
     if markup.marked > 0:
         return PASS, f"{markup.options} options, {markup.marked} marked sold out or unavailable in the markup: {markup.example}"
+    if markup.options >= 2 and markup.stated == markup.options:
+        return PASS, f"{markup.options} options, each states availability in its attributes (none sold out): {markup.example}"
     return FAIL, (
         f"{max(len(schema_states), markup.options)} variants shown but none states availability "
         f"(schema offers with availability: {sum(1 for s in schema_states if s)} of {len(schema_states)}; "
@@ -400,26 +452,45 @@ _RETURN_WORDS = re.compile(r"return|refund|exchange", re.IGNORECASE)
 _SHIP_WORDS = re.compile(r"ship|deliver|dispatch|arrive", re.IGNORECASE)
 
 
-def policy_text_ok(kind: str, text: str) -> tuple[bool, str]:
+def _near(rx: re.Pattern[str], words: re.Pattern[str], text: str) -> re.Match[str] | None:
+    """First match of rx with one of the words within POLICY_NEAR_CHARS characters."""
+    n = config.POLICY_NEAR_CHARS
+    for m in rx.finditer(text):
+        if words.search(text[max(0, m.start() - n) : m.end() + n]):
+            return m
+    return None
+
+
+def policy_text_ok(kind: str, text: str, strict: bool = False) -> tuple[bool, str]:
+    """strict: for FAQ, Terms or Legal pages, which hold many numbers. The number must sit
+    near a return word (returns) or a shipping word (shipping)."""
     if kind == "returns":
-        m = _DAYS.search(text)
-        if m and _RETURN_WORDS.search(text):
+        if strict:
+            m = _near(_DAYS, _RETURN_WORDS, text)
+        else:
+            m = _DAYS.search(text) if _RETURN_WORDS.search(text) else None
+        if m:
             return True, f"returns page gives a time limit: '{collapse(text[max(0, m.start() - 50) : m.end() + 50], 120)}'"
-        return False, "returns page names no number of days"
-    cost = CURRENCY_RE.search(text) or _FREE.search(text)
-    time_ = _TIME.search(text) if _SHIP_WORDS.search(text) else None
+        return False, "returns page names no number of days" + (" near a return word" if strict else "")
+    if strict:
+        cost = _near(CURRENCY_RE, _SHIP_WORDS, text) or _FREE.search(text)
+        time_ = _near(_TIME, _SHIP_WORDS, text)
+    else:
+        cost = CURRENCY_RE.search(text) or _FREE.search(text)
+        time_ = _TIME.search(text) if _SHIP_WORDS.search(text) else None
     hit = cost or time_
     if hit:
         what = "cost" if cost else "delivery time"
         return True, f"shipping page gives a {what}: '{collapse(text[max(0, hit.start() - 50) : hit.end() + 50], 120)}'"
-    return False, "shipping page gives no cost and no delivery time"
+    return False, "shipping page gives no cost and no delivery time" + (" near a shipping word" if strict else "")
 
 
 def _judge_policy(kind: str, pages: list[Resp]) -> tuple[str, str, list[Evidence]]:
     if not pages:
-        return FAIL, f"no {kind} page linked from the home page, footer or product pages", []
+        return FAIL, f"no {kind} page, and no FAQ, Terms or Legal page, linked from the home page, footer or product pages", []
     ev: list[Evidence] = []
     unreadable = 0
+    rate_limited = 0
     first_fail = ""
     for r in pages:
         if r.skipped == "pdf":
@@ -430,6 +501,10 @@ def _judge_policy(kind: str, pages: list[Resp]) -> tuple[str, str, list[Evidence
             ev.append(_ev(r, r.short()))
             unreadable += 1
             continue
+        if r.rate_limited:
+            ev.append(_ev(r, RATE_LIMITED))
+            rate_limited += 1
+            continue
         if r.blocked:
             ev.append(_ev(r, f"BLOCKED: {r.block_reason}"))
             return BLOCKED, f"the store refused our agent on the {kind} page", ev
@@ -437,18 +512,23 @@ def _judge_policy(kind: str, pages: list[Resp]) -> tuple[str, str, list[Evidence
             ev.append(_ev(r, r.short()))
             unreadable += 1
             continue
-        text = _vis(r)
+        text = _main(r)
         if len(text) < 150:
             ev.append(_ev(r, f"only {len(text)} characters of readable text (image or script page?)"))
             first_fail = first_fail or f"{kind} page has almost no readable text"
             continue
-        ok, note = policy_text_ok(kind, text)
+        via = r.memo.get("via")
+        ok, note = policy_text_ok(kind, text, strict=bool(via))
+        if via:
+            note = f"{via} page (no {kind} page linked) " + note.removeprefix(f"{kind} page ")
         ev.append(_ev(r, note))
         if ok:
             return PASS, note, ev
         first_fail = first_fail or note
     if first_fail:
         return FAIL, first_fail, ev
+    if rate_limited:
+        return UNKNOWN, f"{kind} page {RATE_LIMITED}", ev
     return UNKNOWN, f"the {kind} page could not be read ({unreadable} tried)", ev
 
 
@@ -513,6 +593,10 @@ def listing_cards(html: str, base: str, limit: int = config.LISTING_CARD_LIMIT) 
     return list(cards.values())
 
 
+_BEHIND_CLICK = re.compile(r"select\s+(?:a\s+)?size|choose\s+(?:a\s+)?(?:size|option)|\badd\b|quick\s*(?:add|view|shop)",
+                           re.IGNORECASE)
+
+
 def check_listing(snap: Snapshot) -> CheckResult:
     cid, key, name = 7, "listing_facts", "Facts on the search or listing page"
     hidden = _hidden(cid, key, name, snap)
@@ -521,6 +605,8 @@ def check_listing(snap: Snapshot) -> CheckResult:
     r = snap.listing
     if r is None:
         return _result(cid, key, name, UNKNOWN, f"no listing page could be fetched. {snap.listing_note}".strip(), [])
+    if r.rate_limited:
+        return _result(cid, key, name, UNKNOWN, f"listing page {RATE_LIMITED}", [_ev(r, RATE_LIMITED)])
     if r.blocked:
         return _result(cid, key, name, BLOCKED, f"the store refused our agent on the listing page ({r.block_reason})",
                        [_ev(r, r.block_reason or "blocked")])
@@ -534,12 +620,16 @@ def check_listing(snap: Snapshot) -> CheckResult:
                        [_ev(r, f"{len(cards)} cards")])
     complete = 0
     with_price = 0
+    with_stock = 0
+    hidden = 0
     notes = []
     for text in cards:
         price = CURRENCY_RE.search(text)
         stock = STOCK_WORDS_RE.search(text)
         sizes = len(set(SIZE_TOKEN_RE.findall(text))) >= 2
         with_price += bool(price)
+        with_stock += bool(stock or sizes)
+        hidden += bool(_BEHIND_CLICK.search(text)) and not (stock or sizes)
         ok = bool(price and (stock or sizes))
         complete += ok
         if len(notes) < 3:
@@ -547,7 +637,11 @@ def check_listing(snap: Snapshot) -> CheckResult:
     share = complete / len(cards)
     status = PASS if share > config.LISTING_PASS_SHARE else FAIL
     reason = (f"{complete} of {len(cards)} product cards show price and stock or sizes in the raw HTML "
-              f"({with_price} show a price). {snap.listing_note}").strip()
+              f"({with_price} show a price, {with_stock} show stock or sizes).")
+    if hidden:
+        reason += (f" On {hidden} cards the sizes sit behind a button such as 'Select Size' or 'Add', "
+                   "so a plain agent cannot see them.")
+    reason = f"{reason} {snap.listing_note}".strip()
     return _result(cid, key, name, status, reason, [_ev(r, n) for n in notes], pages_passed=complete, pages_checked=len(cards))
 
 
@@ -564,9 +658,52 @@ def check_otp_signal(snap: Snapshot) -> CheckResult:
         for vendor, snippet in find_otp_markers(r.text):
             found.setdefault(vendor, _ev(r, f"{vendor} marker: {snippet}"))
     if found:
-        return _result(cid, key, name, SIGNAL, f"{', '.join(found)} found. {config.OTP_LABEL}", list(found.values()))
+        return _result(cid, key, name, SIGNAL, f"{', '.join(found)} found. {config.OTP_LABEL}", list(found.values()),
+                       info={"vendors": list(found)})
     return _result(cid, key, name, NO_SIGNAL, f"no known phone-code checkout widget in the raw HTML of {len(pages)} pages. "
                    "Some checkouts load only on the cart page, which we never request.", [_ev(pages[0], "no marker")])
+
+
+# ---------- 9. Agent protocol (UCP) signal ----------
+
+
+def _names(caps) -> list[str]:
+    """Capability names from a UCP profile. Newer profiles use a dict, older ones a list of {name}."""
+    if isinstance(caps, dict):
+        return [str(k) for k in caps]
+    if isinstance(caps, list):
+        return [str(c.get("name")) for c in caps if isinstance(c, dict) and c.get("name")]
+    return []
+
+
+def check_protocol(snap: Snapshot) -> CheckResult:
+    cid, key, name = 9, "agent_protocol", "Agent protocol (UCP) signal"
+    r = snap.ucp
+    if r is None:
+        return _result(cid, key, name, UNKNOWN, f"{config.UCP_PATH} was not requested (home page not read)", [])
+    if r.skipped or r.error or r.rate_limited or r.blocked:
+        why = RATE_LIMITED if r.rate_limited else (r.block_reason if r.blocked else r.short())
+        return _result(cid, key, name, UNKNOWN, f"{config.UCP_PATH} not read: {why}", [_ev(r, why)])
+    data = None
+    if r.status == 200:
+        try:
+            data = json.loads(r.text)
+        except (json.JSONDecodeError, ValueError):
+            data = None
+    profile = data.get("ucp") if isinstance(data, dict) else None
+    if not isinstance(profile, dict):
+        return _result(cid, key, name, NO_SIGNAL, f"no UCP profile at {config.UCP_PATH} ({r.short()}). "
+                       "Agents that speak UCP cannot find a checkout API for this store.", [_ev(r, r.short())])
+    services = profile.get("services") if isinstance(profile.get("services"), dict) else {}
+    transports = sorted({str(s.get("transport")) for v in services.values() if isinstance(v, list)
+                         for s in v if isinstance(s, dict) and s.get("transport")})
+    caps = _names(profile.get("capabilities"))
+    checkout = any(c.endswith(".checkout") for c in caps)
+    reason = (f"publishes a UCP profile (version {profile.get('version', '?')}; "
+              f"transports: {', '.join(transports) or 'none listed'}; "
+              f"{'checkout offered' if checkout else 'no checkout capability'})")
+    return _result(cid, key, name, SIGNAL, reason, [_ev(r, collapse(r.text, 200))],
+                   info={"transports": transports, "capabilities": caps})
 
 
 # ---------- run all ----------
@@ -580,6 +717,7 @@ CHECKS = [
     (6, "shipping_returns", "Shipping and returns stated", check_policies),
     (7, "listing_facts", "Facts on the search or listing page", check_listing),
     (8, "otp_signal", "Phone-OTP checkout signal", check_otp_signal),
+    (9, "agent_protocol", "Agent protocol (UCP) signal", check_protocol),
 ]
 
 

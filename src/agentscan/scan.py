@@ -20,12 +20,13 @@ from .discover import (
     looks_like_product_url,
     parse_sitemap,
     pick_child_sitemaps,
+    fallback_policy_candidates,
     policy_candidates,
     rank_candidates,
     search_word,
 )
 from .fetcher import FetcherLike, host_of, now_iso
-from .htmlx import extract_links, page_title, visible_text
+from .htmlx import extract_links, main_text, page_title
 from .models import UNKNOWN, CheckResult, Resp, StoreRow, StoreScan
 
 
@@ -45,8 +46,10 @@ class _Counter:
         self.n = 0
 
     def get(self, url: str) -> Resp:
-        self.n += 1
-        return self.fetcher.get(url)
+        r = self.fetcher.get(url)
+        if not r.skipped:  # a URL robots.txt or the never-path rule kept us from is not a request
+            self.n += 1
+        return r
 
 
 def _sample_products(get, snap: Snapshot, notes: list[str]) -> list[Candidate]:
@@ -105,17 +108,36 @@ def _fetch_policies(get, snap: Snapshot) -> dict[str, list[Resp]]:
     cands = policy_candidates(links, snap.base)
     fetched: dict[str, list[Resp]] = {"shipping": [], "returns": []}
     seen: dict[str, Resp] = {}
+
+    def one(url: str) -> Resp:
+        if url.lower().endswith(".pdf"):
+            return Resp(url=url, skipped="pdf")
+        if url not in seen:
+            seen[url] = get(url)
+        return seen[url]
+
     for kind in ("shipping", "returns"):
         for url in cands.get(kind, []):
-            if url.lower().endswith(".pdf"):
-                r = Resp(url=url, skipped="pdf")
-            elif url in seen:
-                r = seen[url]
-            else:
-                r = seen[url] = get(url)
+            r = one(url)
             fetched[kind].append(r)
-            if r.real_html and policy_text_ok(kind, visible_text(r.text))[0]:
+            if r.real_html and policy_text_ok(kind, main_text(r.text))[0]:
                 break  # good enough, no need to fetch the second link
+        if cands.get(kind):
+            continue
+        # No shipping or returns link at all: a real agent would try the FAQ, Terms or Legal page.
+        # Pages robots.txt keeps us out of do not count toward the limit.
+        read = 0
+        for label, url in fallback_policy_candidates(links, snap.base):
+            if read >= config.POLICY_FALLBACK_PAGES:
+                break
+            r = one(url)
+            r.memo["via"] = label
+            fetched[kind].append(r)
+            if r.skipped:
+                continue
+            read += 1
+            if r.real_html and policy_text_ok(kind, main_text(r.text), strict=True)[0]:
+                break
     return fetched
 
 
@@ -173,6 +195,7 @@ def scan_store(fetcher: FetcherLike, row: StoreRow, run_id: str) -> tuple[StoreS
         snap.policies = _fetch_policies(get.get, snap)
         listing_notes: list[str] = []
         snap.listing = _fetch_listing(get.get, snap, listing_notes)
+        snap.ucp = get.get(base + config.UCP_PATH)
 
     checks = run_checks(snap)
     scan = StoreScan(

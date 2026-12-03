@@ -18,7 +18,7 @@ from .robots import Robots
 
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE = re.compile(r"(?<![\w/=.-])(?:\+91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?![\w-])")
-_KEEP_HEADERS = ("content-type", "server", "x-shopid", "x-shopify-stage", "cf-mitigated", "cf-ray", "x-wix-request-id", "location")
+_KEEP_HEADERS = ("content-type", "server", "x-shopid", "x-shopify-stage", "cf-mitigated", "cf-ray", "x-wix-request-id", "location", "retry-after")
 
 
 def scrub(text: str) -> str:
@@ -46,6 +46,7 @@ def _entry(r: Resp | None, folder: Path, name: str) -> dict[str, Any] | None:
         "block_vendor": r.block_vendor,
         "block_reason": r.block_reason,
         "title": r.memo.get("title", ""),
+        "via": r.memo.get("via", ""),
     }
 
 
@@ -62,6 +63,7 @@ def save_snapshot(snap: Snapshot, folder: Path) -> Path:
             kind: [_entry(r, folder, f"{kind}_{i}") for i, r in enumerate(rs, 1)] for kind, rs in snap.policies.items()
         },
         "listing": _entry(snap.listing, folder, "listing"),
+        "ucp": _entry(snap.ucp, folder, "ucp"),
         "product_note": snap.product_note,
         "listing_note": snap.listing_note,
     }
@@ -89,6 +91,8 @@ def _resp(e: dict[str, Any] | None, folder: Path) -> Resp | None:
     )
     if e.get("title"):
         r.memo["title"] = e["title"]
+    if e.get("via"):
+        r.memo["via"] = e["via"]
     return r
 
 
@@ -110,6 +114,7 @@ def load_snapshot_from(manifest: dict[str, Any], folder: Path) -> Snapshot:
         product_note=manifest.get("product_note", ""),
         policies={k: [r for r in (_resp(e, folder) for e in v) if r is not None] for k, v in manifest.get("policies", {}).items()},
         listing=_resp(manifest.get("listing"), folder),
+        ucp=_resp(manifest.get("ucp"), folder),
         listing_note=manifest.get("listing_note", ""),
     )
 
