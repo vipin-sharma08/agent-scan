@@ -14,9 +14,13 @@ USER_AGENT = f"agentscan/{VERSION} (+{REPO_URL})"
 ROBOTS_TOKEN = "agentscan"  # the product token that robots.txt rules are matched against
 
 # Politeness
-MIN_GAP_S = 2.0  # at most 1 request per 2 seconds per host
+MIN_GAP_S = 6.0  # at most 1 request per 6 seconds per host. At 1 per 2 s Shopify sent 429 after about 4 pages.
 TIMEOUT_S = 15.0
-RETRIES = 1  # one retry on network errors only
+RETRIES = 1  # one retry on network errors
+# HTTP 429: wait as long as Retry-After says, then try once more.
+RATE_LIMIT_RETRIES = 1
+RATE_LIMIT_DEFAULT_WAIT_S = 30  # when Retry-After is missing or is a date
+RATE_LIMIT_MAX_WAIT_S = 90  # a longer Retry-After means we do not retry
 MAX_REDIRECTS = 5
 MAX_BODY_BYTES = 3_000_000
 WORKERS = 5  # stores scanned in parallel. Each host still gets 1 request per MIN_GAP_S.

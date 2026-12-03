@@ -35,7 +35,8 @@ def classify_block(status: int | None, headers: dict[str, str], text: str) -> tu
 
     if status in config.BLOCK_STATUSES:
         who = f" ({vendor})" if vendor else ""
-        return vendor or "unknown", f"HTTP {status}{who}"
+        what = " too many requests" if status == 429 else ""
+        return vendor or "unknown", f"HTTP {status}{what}{who}"
     if status == 200 and vendor:
         return vendor, f"HTTP 200 but the page is a {vendor} challenge"
     return None, None

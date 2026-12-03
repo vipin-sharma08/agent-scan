@@ -66,6 +66,25 @@ def visible_text(html: str) -> str:
     return " ".join((root.text(separator=" ", strip=True) if root else "").split())
 
 
+MAIN_MIN_CHARS = 150
+
+
+def main_text(html: str) -> str:
+    """Visible text of <main> or [role="main"] if it holds 150+ characters, else of the whole body.
+
+    Menus and footers often show prices ("From Rs. 1,590") that are not the policy.
+    """
+    tree = visible_tree(html)
+    for sel in ("main", '[role="main"]'):
+        node = tree.css_first(sel)
+        if node is not None:
+            text = " ".join(node.text(separator=" ", strip=True).split())
+            if len(text) >= MAIN_MIN_CHARS:
+                return text
+    root = tree.body or tree.root
+    return " ".join((root.text(separator=" ", strip=True) if root else "").split())
+
+
 def page_title(html: str) -> str:
     tree = HTMLParser(html)
     node = tree.css_first("title")

@@ -133,6 +133,19 @@ def test_report_then_handcheck_then_agreement(workspace):
     assert all(r["my_result"] == "" for r in _read(out / "handcheck_new.csv"))
 
 
+@pytest.mark.parametrize("a_word,b_word", [("no_signal", "signal"), ("no signal", "SIGNAL"), ("no_otp", "otp")])
+def test_agreement_accepts_signal_words_on_check_8(workspace, a_word, b_word):
+    # The sheet asks for otp / no_otp but the report prints "signal". Both must count, not be dropped.
+    csv_path, out = workspace
+    runner = CliRunner()
+    runner.invoke(app, ["report", str(csv_path), "--out", str(out)])
+    _fill(out / "handcheck.csv", {("store_a", 8): a_word, ("store_b", 8): b_word})
+    res = runner.invoke(app, ["agreement", str(csv_path), "--out", str(out)])
+    assert res.exit_code == 0, res.output
+    text = (out / "agreement.md").read_text(encoding="utf-8")
+    assert "Overall: 2 of 2 agree" in text
+
+
 def test_forced_runs_are_left_out(workspace):
     csv_path, out = workspace
     run = {"run_id": "run9", "list_name": "pilot", "started_at": "2026-12-09T10:00:00+00:00", "gap_ok": False,

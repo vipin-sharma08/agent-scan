@@ -251,6 +251,8 @@ def write_handcheck(summaries: list[StoreSummary], path: Path) -> Path:
 _HAND_MAP = {
     "pass": PASS, "p": PASS, "yes": PASS, "fail": FAIL, "f": FAIL, "no": FAIL,
     "otp": SIGNAL, "no_otp": NO_SIGNAL, "no otp": NO_SIGNAL, "nootp": NO_SIGNAL,
+    # The sheet asks for otp / no_otp, but the report prints "signal". Accept both words.
+    "signal": SIGNAL, "no_signal": NO_SIGNAL, "no signal": NO_SIGNAL, "nosignal": NO_SIGNAL,
 }
 
 
