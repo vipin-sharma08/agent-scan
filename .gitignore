@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# Raw HTML cache from scans
+data/raw/
+
+# Private files: founder names, named results, anything with personal data
+data/private/
+
+# Named brand list. Keep out of a public repo.
+data/pilot.csv
+
+# Scan output stays local. Only the anonymised files in out/public/ may be committed.
+out/*
+!out/public/
+
+# Real-store test fixtures can hold reviewer names. Read them, then remove this line to commit.
+tests/fixtures/real/

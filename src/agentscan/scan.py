@@ -1,0 +1,232 @@
+"""Scan one store: fetch the pages, then run the checks on what was fetched."""
+
+from __future__ import annotations
+
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from typing import Callable
+from urllib.parse import urlsplit
+
+from . import config
+from .checks import Snapshot, listing_cards, policy_text_ok, run_checks
+from .detect import detect_platform
+from .discover import (
+    Candidate,
+    evenly_spaced,
+    from_links,
+    from_products_json,
+    listing_urls,
+    looks_like_product_url,
+    parse_sitemap,
+    pick_child_sitemaps,
+    policy_candidates,
+    rank_candidates,
+    search_word,
+)
+from .fetcher import FetcherLike, host_of, now_iso
+from .htmlx import extract_links, page_title, visible_text
+from .models import UNKNOWN, CheckResult, Resp, StoreRow, StoreScan
+
+
+def base_of(url: str) -> str:
+    url = url.strip()
+    if "://" not in url:
+        url = "https://" + url
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc.lower()}"
+
+
+class _Counter:
+    """Counts the page requests made for one store."""
+
+    def __init__(self, fetcher: FetcherLike):
+        self.fetcher = fetcher
+        self.n = 0
+
+    def get(self, url: str) -> Resp:
+        self.n += 1
+        return self.fetcher.get(url)
+
+
+def _sample_products(get, snap: Snapshot, notes: list[str]) -> list[Candidate]:
+    base, home = snap.base, snap.home
+    cands: list[Candidate] = []
+    if snap.platform == "Shopify":
+        pj = get(f"{base}/products.json?limit=60")
+        if pj.status == 200 and not pj.blocked:
+            cands = rank_candidates(from_products_json(pj.text, base))
+        if not cands:
+            notes.append(f"products.json gave no products ({pj.short()})")
+    if not cands:
+        sitemaps = [u for u in (snap.robots.sitemaps if snap.robots else []) if host_of(u) == host_of(base)]
+        first = sitemaps[0] if sitemaps else f"{base}/sitemap.xml"
+        sm = get(first)
+        pages: list[str] = []
+        if sm.status == 200 and not sm.blocked:
+            pages, children = parse_sitemap(sm.text)
+            for child in pick_child_sitemaps(children):
+                cr = get(child)
+                if cr.status == 200 and not cr.blocked:
+                    pages += parse_sitemap(cr.text)[0]
+        product_pages = [u for u in pages if host_of(u) == host_of(base) and looks_like_product_url(u)]
+        cands = [Candidate(url=u) for u in evenly_spaced(product_pages, config.PAGES_PER_STORE * 3)]
+        if not cands:
+            notes.append(f"sitemap gave no product pages ({sm.short()})")
+    if not cands and home is not None and home.real_html:
+        cands = from_links(extract_links(home.text, base), base)
+        if not cands:
+            notes.append("home page links no product pages")
+    return cands
+
+
+def _fetch_products(get, cands: list[Candidate]) -> list[Resp]:
+    """Fetch up to 3 product pages. A 404 or a non-HTML page is replaced by the next candidate.
+    A block, a timeout or a robots skip is kept, because that is a result."""
+    out: list[Resp] = []
+    tries = 0
+    for c in cands:
+        if len(out) >= config.PAGES_PER_STORE or tries >= config.PAGES_PER_STORE * 2:
+            break
+        r = get(c.url)
+        tries += 1
+        if r.status in (404, 410) or (r.status == 200 and not r.blocked and not r.real_html):
+            continue
+        r.memo["title"] = c.title
+        out.append(r)
+    return out
+
+
+def _fetch_policies(get, snap: Snapshot) -> dict[str, list[Resp]]:
+    links = extract_links(snap.home.text, snap.base) if snap.home and snap.home.real_html else []
+    for r in snap.products:
+        if r.real_html:
+            links += extract_links(r.text, snap.base)
+    cands = policy_candidates(links, snap.base)
+    fetched: dict[str, list[Resp]] = {"shipping": [], "returns": []}
+    seen: dict[str, Resp] = {}
+    for kind in ("shipping", "returns"):
+        for url in cands.get(kind, []):
+            if url.lower().endswith(".pdf"):
+                r = Resp(url=url, skipped="pdf")
+            elif url in seen:
+                r = seen[url]
+            else:
+                r = seen[url] = get(url)
+            fetched[kind].append(r)
+            if r.real_html and policy_text_ok(kind, visible_text(r.text))[0]:
+                break  # good enough, no need to fetch the second link
+    return fetched
+
+
+def _fetch_listing(get, snap: Snapshot, notes: list[str]) -> Resp | None:
+    title = ""
+    if snap.products:
+        title = snap.products[0].memo.get("title") or page_title(snap.products[0].text)
+    word = search_word(title)
+    last = None
+    for url in listing_urls(snap.platform, snap.base, word):
+        r = get(url)
+        path = urlsplit(url).path + (("?" + urlsplit(url).query) if urlsplit(url).query else "")
+        if r.skipped:
+            notes.append(f"{path} not requested ({r.skipped})")
+            continue
+        if r.blocked:
+            return r
+        n = len(listing_cards(r.text, snap.base)) if r.real_html else 0
+        if n >= config.LISTING_MIN_CARDS:
+            if notes:
+                snap.listing_note = "; ".join(notes) + f"; used {path}"
+            return r
+        notes.append(f"{path} gave {n} product cards ({r.short()})")
+        last = r
+    snap.listing_note = "; ".join(notes)
+    return last
+
+
+def scan_store(fetcher: FetcherLike, row: StoreRow, run_id: str) -> tuple[StoreScan, Snapshot]:
+    t0 = time.monotonic()
+    started = now_iso()
+    get = _Counter(fetcher)
+    notes: list[str] = []
+    base = base_of(row.url)
+    snap = Snapshot(row=row, base=base)
+    snap.robots, snap.robots_resp = fetcher.robots_for(base)
+    snap.home = get.get(base + "/")
+
+    # Follow a host change (example.com -> www.example.com) for the rest of the scan.
+    final_host = host_of(snap.home.final_url or base)
+    if snap.home.real_html and final_host and final_host != host_of(base):
+        base = f"{urlsplit(snap.home.final_url).scheme}://{final_host}"
+        snap.base = base
+        snap.robots, snap.robots_resp = fetcher.robots_for(base)
+        notes.append(f"home redirects to {final_host}")
+
+    home = snap.home
+    snap.platform = detect_platform(home.headers, home.text if home.real_html else "")
+
+    if home.real_html:
+        cands = _sample_products(get.get, snap, notes)
+        snap.products = _fetch_products(get.get, cands)
+        if not snap.products:
+            snap.product_note = "; ".join(notes) or "no product page found"
+        snap.policies = _fetch_policies(get.get, snap)
+        listing_notes: list[str] = []
+        snap.listing = _fetch_listing(get.get, snap, listing_notes)
+
+    checks = run_checks(snap)
+    scan = StoreScan(
+        brand=row.brand,
+        domain=host_of(base),
+        run_id=run_id,
+        platform=snap.platform,
+        started_at=started,
+        seconds=round(time.monotonic() - t0, 1),
+        requests=get.n,
+        checks=checks,
+        product_urls=[r.url for r in snap.products],
+        listing_url=snap.listing.url if snap.listing else "",
+        policy_urls=[r.url for rs in snap.policies.values() for r in rs],
+        ai_robots=checks[0].info.get("ai_robots", {}),
+        notes=notes,
+    )
+    return scan, snap
+
+
+def crashed_scan(row: StoreRow, run_id: str, exc: BaseException) -> StoreScan:
+    from .checks import CHECKS
+
+    why = f"scan crashed: {type(exc).__name__}: {exc}"
+    return StoreScan(
+        brand=row.brand,
+        domain=host_of(base_of(row.url)),
+        run_id=run_id,
+        platform="unknown",
+        started_at=now_iso(),
+        seconds=0.0,
+        requests=0,
+        checks=[CheckResult(cid, key, name, UNKNOWN, why) for cid, key, name, _ in CHECKS],
+        notes=[traceback.format_exc(limit=3)],
+    )
+
+
+def scan_all(
+    fetcher: FetcherLike,
+    rows: list[StoreRow],
+    run_id: str,
+    workers: int = config.WORKERS,
+    on_done: Callable[[StoreScan], None] | None = None,
+) -> list[StoreScan]:
+    """Scan stores in parallel. Each host still gets at most one request per MIN_GAP_S."""
+
+    def one(row: StoreRow) -> StoreScan:
+        try:
+            scan, _ = scan_store(fetcher, row, run_id)
+        except Exception as exc:  # keep going, record the crash
+            scan = crashed_scan(row, run_id, exc)
+        if on_done:
+            on_done(scan)
+        return scan
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        return list(pool.map(one, rows))
