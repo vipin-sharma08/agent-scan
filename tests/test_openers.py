@@ -136,3 +136,15 @@ def test_the_opener_states_the_real_run_count():
     assert "ran it twice" in build(r, pages=3, runs=2).text
     assert "ran it three times" in build(r, pages=3, runs=3).text
     assert build(r, pages=3, runs=2).ok
+
+
+def test_a_plural_count_takes_a_plural_verb():
+    r = ranked_store({**ALL_PASS, 4: FAIL}, reasons={4: "0 of 3 product pages pass"})
+    o = build(r, pages=3)
+    assert "3 of 3 product pages do not say" in o.text and o.ok, (o.text, o.problems)
+
+
+def test_one_run_does_not_claim_an_hour_apart():
+    r = ranked_store({**ALL_PASS, 7: FAIL})
+    o = build(r, pages=3, runs=1)
+    assert "We ran it once." in o.text and "hour apart" not in o.text

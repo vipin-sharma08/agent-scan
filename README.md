@@ -2,6 +2,24 @@
 
 agentscan checks what a plain AI agent can read on an online store. A plain agent has no browser and runs no JavaScript. It reads the raw HTML, like most shopping agents do today.
 
+## Results so far (5 Dec 2026)
+
+50 Indian D2C stores that raised a round since September 2024 (Mindcase `india-funding/companies`). Two runs an hour apart; a check fails only if it failed in both. No store is named: the reports in `out/public/` are anonymous.
+
+| Finding | Stores |
+|---|---|
+| Listing cards leave stock and sizes off (check 7) | 32 of 36 judged |
+| No return window in days, or no shipping cost or time, as text (check 6) | 13 of 49 |
+| No schema.org Product on product pages (check 2) | 3 of 46 |
+| Stock not stated on product pages (check 4) | 3 of 46 |
+| Price only inside scripts (check 3) | 0 of 46 |
+
+The gap is not the product page. It is the listing page, where an agent picks what to open. That matches CartTrace-100k: agents fail most at reading product facts, and often decide from the listing alone.
+
+**How much to trust it.** On the 10 pilot stores the tool agreed with a hand check on 67 of 73 rows (92%; gate 90%, every scored check at 80% or more). Claude did that hand check, not a person, and it was not blind. It found 4 tool errors, fixed with tests (BUILD_LOG.md, 4 Dec). The 6 rows left are judgment calls, listed in `out/agreement.md`. A blind hand check by a person is the next step.
+
+**What it feeds.** `agentscan rank` picks the 20 stores where a plain agent misses most and says why each is on the list. `agentscan openers` writes one cold email opener per store and refuses any opener with a number that is not in the scan or in the published research.
+
 It runs 9 checks on each store:
 
 | # | Check | Pass means |
@@ -23,7 +41,7 @@ Each result is pass, fail, unknown or blocked, with the URL, the HTTP status and
 - It is a declared agent. Every request says `agentscan/0.1 (+repo link)` in the User-Agent. It never pretends to be a browser.
 - It obeys robots.txt for the `agentscan` token. If robots.txt gives a server error, it asks the store for nothing.
 - It never requests /cart, /checkout, /checkouts, /account, /admin or /orders, even if robots.txt allows them, and it does not follow a redirect to them.
-- At most 1 request every 6 seconds per store. A store takes about a minute.
+- At most 1 request every 6 seconds per store. A store takes about 3 minutes per run (185 s on average in the pilot).
 - If the store answers HTTP 429 (too many requests), it waits as long as the Retry-After header says (30 s if missing, no retry if over 90 s), then asks once more. If the 429 lasts:
   - on the home page, the result is **blocked**;
   - on any other page, the result is **unknown**. A 429 on the fifth page measures how many pages we asked for. A real agent reading 1 to 3 pages would rarely hit it.

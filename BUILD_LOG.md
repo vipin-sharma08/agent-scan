@@ -1,4 +1,7 @@
 # Build log
+
+No store is named in this repo. Brand 01 to 10 are the pilot stores, in the order of out/public/pilot_report.md. Other stores carry a neutral label.
+
 - 2026-12-03: Pilot list of 10 stores (8 Shopify, 2 not). Could not find a third non-Shopify funded store in time.
 - 2026-12-03: selectolax 1.0 dropped the old parser; use lexbor with a fallback import.
 - 2026-12-03: Own robots.txt parser, because urllib.robotparser ignores wildcards that Shopify uses.

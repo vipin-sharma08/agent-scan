@@ -31,6 +31,16 @@ FAILURE_CLAUSE = {
     6: "states no return window or delivery time an agent can read",
     7: "leaves stock and sizes off the listing cards",
 }
+# The same clause for a plural subject: "3 of 3 product pages do not say ...".
+FAILURE_CLAUSE_PLURAL = {
+    1: "turned away a declared shopping agent at the home page",
+    2: "carry no schema.org Product data",
+    3: "keep the price out of the raw HTML",
+    4: "do not say in the raw HTML whether an item is in stock",
+    5: "list sizes without saying which are available",
+    6: "state no return window or delivery time an agent can read",
+    7: "leave out stock and sizes",
+}
 # The source number that fits each check. Product-fact checks get the read-facts figure;
 # the listing check gets the Shopify page-skip figure, which is what it is about.
 NUMBER_FOR = {1: "one in five", 2: "37.5%", 3: "37.5%", 4: "37.5%", 5: "37.5%", 6: "37.5%", 7: "46.8%"}
@@ -82,8 +92,11 @@ def build(r: Ranked, pages: int, runs: int = 3) -> Opener | None:
                     f"{times} in a row.")
     else:
         from .rank import failure_count
-        measured = (f"On {domain}, {failure_count(agg.latest_reason, pages)} "
-                    f"{FAILURE_CLAUSE[cid]}. We ran it {times}, an hour apart.")
+        count = failure_count(agg.latest_reason, pages)
+        lead = re.match(r"(\d+) of", count)
+        clause = FAILURE_CLAUSE_PLURAL[cid] if lead and int(lead.group(1)) > 1 else FAILURE_CLAUSE[cid]
+        how = f"We ran it {times}, an hour apart." if runs > 1 else "We ran it once."
+        measured = f"On {domain}, {count} {clause}. {how}"
     text = " ".join([measured, NUMBER_CLAUSE[NUMBER_FOR[cid]], ASK])
     return check(Opener(brand=s.row.brand, domain=domain, check_id=cid, text=text,
                         words=len(text.split()), problems=[]), r)
