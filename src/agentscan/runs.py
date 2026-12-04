@@ -50,6 +50,46 @@ def runs_dir(out: Path) -> Path:
     return out / "runs"
 
 
+def claims_dir(out: Path) -> Path:
+    return runs_dir(out) / "started"
+
+
+def claim_run(out: Path, list_name: str, run_id: str, started_at: str) -> Path:
+    """Mark a run as started, before it fetches anything.
+
+    A run's own JSON is only written when the run finishes, so without this a second
+    run launched during the first one sees no recent run and the hour-gap rule lets it
+    through. Two runs minutes apart are one observation, which would make the
+    2-of-3 majority rule count the same moment twice. See BUILD_LOG.md, 4 Dec 2026.
+    """
+    folder = claims_dir(out)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{run_id}.json"
+    path.write_text(
+        json.dumps({"run_id": run_id, "list_name": list_name, "started_at": started_at}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def claimed_starts(out: Path, list_name: str) -> list[datetime]:
+    """When runs of this list were last started, finished or not."""
+    folder = claims_dir(out)
+    out_times = []
+    for path in sorted(folder.glob("*.json")) if folder.exists() else []:
+        try:
+            claim = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        if claim.get("list_name") != list_name:
+            continue
+        try:
+            out_times.append(datetime.fromisoformat(claim["started_at"]))
+        except (KeyError, ValueError):
+            continue
+    return out_times
+
+
 def save_run(out: Path, run: dict[str, Any]) -> Path:
     folder = runs_dir(out)
     folder.mkdir(parents=True, exist_ok=True)
@@ -74,11 +114,12 @@ def load_runs(out: Path, list_name: str | None = None, include_forced: bool = Fa
 
 
 def seconds_since_last_run(out: Path, list_name: str) -> float | None:
-    runs = load_runs(out, list_name, include_forced=False)
-    if not runs:
+    """Since the last run of this list STARTED, whether or not it finished."""
+    starts = [datetime.fromisoformat(r["started_at"]) for r in load_runs(out, list_name, include_forced=False)]
+    starts += claimed_starts(out, list_name)
+    if not starts:
         return None
-    last = max(datetime.fromisoformat(r["started_at"]) for r in runs)
-    return (datetime.now(timezone.utc) - last).total_seconds()
+    return (datetime.now(timezone.utc) - max(starts)).total_seconds()
 
 
 def gap_ok(out: Path, list_name: str) -> tuple[bool, float | None]:

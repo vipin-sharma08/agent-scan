@@ -111,3 +111,19 @@ that figure should not be read as a majority of anything.
 
 Fix needed: write the run marker when a run STARTS, not when it finishes, and keep the gap
 check against that. Not done yet.
+
+### Gap-rule bug fixed
+A run now claims its slot the moment it starts, in `out/runs/started/<run_id>.json`, and
+`seconds_since_last_run` takes the newest of the finished runs and the claims. So a run
+launched while another is fetching is refused, as the hour rule always intended.
+Only non-forced runs claim a slot, so `--force` behaves as before.
+
+tests/test_run_gap.py, 6 tests. Mutation check: replacing the claim lookup with `[]`, which is
+exactly the old behaviour, fails 2 of the 6. A damaged claim file is ignored rather than fatal.
+Full suite: 244 passed, 1 skipped.
+
+Note on my own tooling mistake, again: the backup before the mutation check went to `$TMPDIR`
+with TMPDIR unset, so it wrote to the filesystem root and the restore silently failed, leaving
+the mutant in the file. Same shape as the `||` short-circuit on 3 Dec. runs.py is tracked by
+git, so nothing was lost. Lesson: do not hand-roll a backup for a tracked file, and never
+chain a backup with `||`.

@@ -19,7 +19,7 @@ from .report import (
     write_handcheck,
     write_results_csv,
 )
-from .runs import file_sha, gap_ok, load_rows, load_runs, new_run_id, save_run
+from .runs import claim_run, file_sha, gap_ok, load_rows, load_runs, new_run_id, save_run
 from .scan import base_of, scan_all, scan_store
 
 for _stream in (sys.stdout, sys.stderr):  # Windows consoles: print ₹ without crashing
@@ -89,8 +89,10 @@ def scan(
         raise typer.Exit(1)
     run_id = new_run_id()
     print(f"Run {run_id}: {len(rows)} stores, {pages} product pages each, as '{config.USER_AGENT}'")
-    fetcher = Fetcher(run_id, cache_dir=RAW if cache else None)
     started = now_iso()
+    if ok:  # claim the slot now, so a run launched during this one is refused
+        claim_run(out, list_name, run_id, started)
+    fetcher = Fetcher(run_id, cache_dir=RAW if cache else None)
 
     def done(s: StoreScan) -> None:
         marks = " ".join(f"{c.check_id}:{c.status}" for c in s.checks)
