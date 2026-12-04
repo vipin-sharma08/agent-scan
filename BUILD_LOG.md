@@ -127,3 +127,24 @@ with TMPDIR unset, so it wrote to the filesystem root and the restore silently f
 the mutant in the file. Same shape as the `||` short-circuit on 3 Dec. runs.py is tracked by
 git, so nothing was lost. Lesson: do not hand-roll a backup for a tracked file, and never
 chain a backup with `||`.
+
+## 4 Dec 2026: pilot run 2, and whether run 1 is still usable
+
+Pilot run 2 ran at 05:07Z, over an hour after run 1 (3 Dec 18:30Z), so the gap rule is satisfied.
+
+I was worried run 1 was void, because the code changed between the two runs. Compared every
+store-check across the two runs: 9 of 90 changed, 81 unchanged. Every single change is
+`unknown` -> a verdict:
+
+- check 7 on Brand 01 (-> pass), Brand 09, Old-list store W1, Old-list store W2, Old-list store W3 (-> fail).
+  Cause: the 429 listing fallthrough. Run 1 could not judge the listing page at all.
+- checks 1 to 4 on Old-list store W4 (-> pass). Cause: Wix `/product-page/<slug>` discovery.
+  Run 1 found no product pages on a Wix store, so it judged nothing.
+
+Not one pass became a fail or the other way round. So run 1 never contradicts run 2; it was
+blind in 9 places and the fixes gave it sight. Since `unknown` never counts as a fail, run 1
+cannot outvote a real result in the 2-of-3 majority. Run 1 therefore stays in, and no extra
+run is needed to replace it. Had there been a single pass/fail flip, run 1 would have had to go.
+
+Side effect worth noting: this is the first evidence on a real store that the Wix discovery fix
+works. Old-list store W4 went from 0 product pages to 3 judged pages.
