@@ -80,3 +80,34 @@ Round dates are month-level (`2026-11`). The dataset carries no day. So "funded 
 cannot be read off the round date. The honest daily run is `addedSince: <last run date>`
 on `india-funding/rounds`, which returns only rows added since then. Save the run date
 each time and pass it next time. Nothing in the Notion rows invents a day.
+
+## 4 Dec 2026: the domain mismatch, resolved. And a bug in the gap rule.
+
+Scanned the three Mindcase domains. Result:
+
+- a Brand 05 domain redirects to the Brand 05 store. Same host we already scanned.
+- an L1 domain redirects to the L1 store. Same host we already scanned.
+- a second Brand 02 domain is a different site: platform reads as custom, not Shopify,
+  coverage 1 of 7, and check 6 fails. It is not the Shopify storefront at the Brand 02 store.
+
+So two of the three "mismatches" I reported were not mismatches. Mindcase lists a domain
+that redirects to the storefront we tested, so those results stand. I was wrong to flag them.
+Brand 02 is real: the brand runs two separate properties and only one is the shop.
+
+New information on Lead store L1: check 7 came back FAIL on a clean fetch, where run 1 could
+only say unknown because our own limiter hit 429. That is the 429 fix doing its job, and it
+confirms the 429 unknowns were our limit, not the store.
+
+### Bug: two runs 28 seconds apart both passed the hour-gap rule
+Run ids 20261204T050045Z and 20261204T050113Z. MIN_RUN_GAP_S is 3600, so the second should
+have been refused. It was not, because the first run had not yet written its marker when the
+second read it: `gap_ok` reads the marker that the run writes on completion, so two runs
+started inside the same window both see no recent run.
+
+This was my fault in how I launched it (a stray `&` started a first copy), but the bug is real
+and it matters: the 2-of-3 majority rule assumes three independent runs an hour apart. Two runs
+28 seconds apart are one observation, not two. The domaincheck table says "Runs used: 2" and
+that figure should not be read as a majority of anything.
+
+Fix needed: write the run marker when a run STARTS, not when it finishes, and keep the gap
+check against that. Not done yet.
