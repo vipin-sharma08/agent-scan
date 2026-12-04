@@ -148,3 +148,25 @@ run is needed to replace it. Had there been a single pass/fail flip, run 1 would
 
 Side effect worth noting: this is the first evidence on a real store that the Wix discovery fix
 works. Old-list store W4 went from 0 product pages to 3 judged pages.
+
+## 4 Dec 2026: the "no store named in public" rule is now a test
+
+Checked the three generated public reports against every brand and domain in both store
+lists: none leaks. But only the name column is anonymised (`s.label if public else ...`),
+and the cells carry statuses rather than reasons, so the rule held by accident of layout.
+A later change that printed a reason or an evidence URL into the table would leak silently.
+
+tests/test_public_report.py, 5 tests. The summary used has the store's real URL in every
+reason and evidence field, so the test fails if any of that reaches the public table. It also
+asserts the private report still DOES name the store, so the guard cannot be satisfied by
+stripping names everywhere.
+
+Mutation check: making public mode use the private name fails 4 of the 5.
+Full suite: 249 passed, 1 skipped.
+
+Leads run 2: compared all store-checks against run 1. 22 changed, 0 pass/fail flips, every
+change `unknown` -> a verdict, almost all check 7 gaining a result from the 429 fix. Same
+conclusion as pilot: leads run 1 stays in the majority.
+
+Check 7 in run 2 alone: pilot 8 fail, 1 pass, 1 unknown of 10. Leads 32 fail, 1 pass,
+7 unknown of 40. Not yet a majority; run 3 has to vote before any of this is quotable.
