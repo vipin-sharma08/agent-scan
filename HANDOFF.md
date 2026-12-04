@@ -1,5 +1,9 @@
 # Handing agentscan to another machine
 
+> 5 Dec 2026, 01:10 IST: superseded. Work moved to a Mac and restarted from Mindcase lists.
+> Read STATUS.md and the 4 Dec evening entries in BUILD_LOG.md first. The run table below is
+> from the Windows laptop and does not exist on the Mac.
+
 Written 4 Dec 2026, 11:56 IST. Email deadline: 11:00 IST Saturday 5 Dec 2026.
 
 ## What is in this repo

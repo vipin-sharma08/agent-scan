@@ -199,7 +199,7 @@ def openers_cmd(
         raise typer.Exit(1)
     ranked = rank_stores(summarise(rows, runs), pages=pages)[:top]
     path = out / "openers.csv"
-    n, bad = write_openers(ranked, path, pages=pages)
+    n, bad = write_openers(ranked, path, pages=pages, runs=len(runs))
     print(f"Wrote {n} openers to {path}. Nothing was sent.")
     if bad:
         print(f"{len(bad)} failed the rule check and are marked NO in the file:")

@@ -170,3 +170,110 @@ conclusion as pilot: leads run 1 stays in the majority.
 
 Check 7 in run 2 alone: pilot 8 fail, 1 pass, 1 unknown of 10. Leads 32 fail, 1 pass,
 7 unknown of 40. Not yet a majority; run 3 has to vote before any of this is quotable.
+
+## 4 Dec 2026, evening: restart on a new machine, from Mindcase
+
+The old runs and store lists stayed on the Windows laptop (gitignored). Started fresh on a Mac.
+
+New lists, built from Mindcase `india-funding/companies` (sector Ecommerce, status live, last
+round 2024-09 or later, 424 companies, free). Kept sub-sector D2C with HQ in India and a
+website: 289 stores, in `data/mindcase_ecom.csv`. Sorted by last round, newest first:
+`data/pilot.csv` is the first 10, `data/leads.csv` the next 40. Category is a keyword guess
+from the Mindcase description and can be wrong. Brand 02 is set to the Brand 02 store, because
+a second Brand 02 domain is not the shop (see above). These are different stores from the old
+lists, so the old runs and the old public reports do not carry over.
+
+### Bug: two lists started in the same second shared one run id
+
+Pilot run 1 and leads run 1 started in the same second, so both got run id
+20261204T152944Z. Run files and start claims were named by run id alone, so:
+- the pilot claim overwrote the leads claim, and a scheduled leads run 2 started 3 minutes
+  after leads run 1 (run 20261204T153247Z). For about 8 minutes the first stores of the leads
+  list got two of our crawlers at once, so twice our stated rate. I stopped it by hand. It
+  saved no result. Its claim is kept, because the run did start.
+- the leads result would have overwritten pilot run 1. Pilot run 1 was copied to
+  out/runs_backup/ before that could happen and restored under its own name.
+
+Fix: run files and claims are named `<run_id>_<list>.json`. Old names still load.
+Test: test_run_gap.py::test_two_lists_started_in_the_same_second_keep_both_runs_and_both_claims.
+It fails on the old code and passes on the new. Full suite: 250 passed, 1 skipped.
+
+### Deep pass moved earlier
+The top 20 for the deep pass (`--pages 10`) is fixed from leads runs 1 and 2, not 3, so deep
+run 1 fits in the hour between leads runs 2 and 3. Leads and deep share hosts, so one script
+runs them strictly one after another. The top 20 file is not changed after deep run 1.
+
+## 4 Dec 2026, 22:45 IST: hand check of the pilot, done by Claude
+
+The user asked Claude to do the pilot hand check. Results are in out/handcheck_claude.csv
+(gitignored), separate from out/handcheck.csv so a person can still do their own.
+Every note starts "Claude, not a person." It must not be described as a human hand check.
+
+How it was done:
+- Read the pages pilot run 2 saved in data/raw/20261204T163102Z, so the same bytes the tool
+  judged. Evidence was pulled with a small script that only finds snippets (like Ctrl+F on
+  view-source). It does not call agentscan's checks. The calls were made by reading them.
+- Not blind: the run 1 pilot table had been printed earlier in the session.
+- New requests, all with the declared agent, robots obeyed, 6 s apart, before pilot run 3:
+  3 Brand 06 product pages, 1 Brand 06 listing page, the Brand 08 FAQ (7 in total
+  with robots.txt). Saved in data/raw/handcheck_claude.
+- Check 8 is unknown for all 10: it needs a person at checkout, and our agent never opens
+  /cart or /checkout.
+
+Tool problems the hand check found (to fix after tonight's runs, not during them):
+- Brand 06: the product sampler took three /blog/product/... posts as product pages, and
+  /blog/product as the listing page. Real product pages (from the store's own product
+  sitemap) have Product schema, INR price and InStock. So any fail on checks 2 to 4 for this
+  store comes from the wrong pages.
+- Brand 01 check 6: the returns link chosen was a promo banner ("Easy 15-Day Return Policy") that
+  points at /collections/fresh-drops. The store's Shipping & Returns page states both.
+- Brand 05 check 7: every card element carries data-sizes-available and data-available next to
+  the price. If the tool fails this store on check 7, it is not reading card attributes.
+
+Judgment calls (6 rows, marked "JUDGMENT CALL" in the sheet): shipping text only in a meta
+description (Brand 03) or an embedded data script (Brand 07); shipping only in a FAQ the scan did
+not open (Brand 08); returns page with refund days but no return window (Brand 10);
+hidden theme "Sold out" labels not counted as stock (Brand 01); per-variant availability data inside
+the card counted as stock (Brand 04).
+
+## 4 Dec 2026, 22:44 IST: session ended, schedulers died
+
+The Claude Code session ended and took both background schedulers with it. Deep run 1
+(20261204T165427Z) was killed after 18 of 20 stores and saved nothing; its start claim is kept,
+because it did send requests. Pilot run 3 and leads run 3 had not started. Restarted the same
+plan as one detached script, out/chain_tonight.sh (log: out/chain_tonight.log): pilot run 3 on
+its own, then leads run 3, then deep runs 1, 2 and 3, one after another.
+
+## 4 Dec 2026, 23:30 IST: agreement on the old rules, fixes, fresh runs
+
+`agentscan agreement data/pilot.csv --handcheck out/handcheck_claude.csv` on the 3 pilot runs:
+67 of 76 agree (88%), gate 90%: FAIL. Check 6 at 70%, check 7 at 67%. All other checks 90%+.
+
+Fixed (tests/test_handcheck_fixes.py, 5 of its 6 tests fail on the old code; suite 257 passed, 1 skipped):
+1. Product URLs: /blog/product/<post> (and /blogs/, /news/, /articles/ ...) is not a product page.
+   /<slug>/dp is one. Brand 06 now gets real product pages from its sitemap.
+2. Check 6: "a 15-day return policy" counts as a number of days. Brand 01.
+3. Check 7: stock and sizes in card attributes (data-available, data-sizes-available) count. Brand 05.
+4. Check 7: a class="hidden" label inside a card (the theme's "Sold out" text, on every card) is
+   not stock. Only inside cards, and not when the class is responsive (Tailwind "hidden md:block").
+   Brand 01.
+Checked on the saved real pages: Brand 01 check 7 goes from 7 of 8 to 0 of 8, Brand 05 from 0 of 8 to
+8 of 8, Brand 02 and Brand 09 stay 0 of 8, Brand 01 check 6 now finds "15-day return policy".
+
+Not changed, left as judgment calls for the user: Brand 03 (shipping time only in the meta
+description), Brand 07 (FAQ answers only in an embedded data script), Brand 04 (card detection).
+
+Because the rules changed, the 3 pilot and 3 leads runs from tonight were moved to
+out/runs_v1_oldrules/ with their claims and reports, not deleted, and not mixed with new runs.
+Fresh runs started 23:31 with the fixed code: out/chain_v2.sh, log out/chain_v2.log.
+Pilot runs 1-3 on their own; leads run 1, run 2, rank and fix the top 20, deep run 1, leads
+run 3, deep runs 2 and 3.
+
+
+## 5 Dec 2026, 01:20 IST: wrap-up
+
+- Stopped the deep runs to finish early. The top 20 rests on the leads runs alone.
+- Built reports, agreement, rank and openers from 2 runs per list. Agreement 92% (67 of 73), gate passes.
+- Openers bug: a domain with "www." read as a link, so 8 of 20 openers were marked NO. The opener now writes the
+  bare domain. It also said "three times" with 2 runs saved; it now states the real count. 2 tests added.
+- Run 3 of pilot and leads is scheduled for 01:34 (out/finish_v2.sh), then every output is rebuilt.

@@ -64,7 +64,8 @@ def claim_run(out: Path, list_name: str, run_id: str, started_at: str) -> Path:
     """
     folder = claims_dir(out)
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{run_id}.json"
+    # The list name is in the file name: two lists started in the same second share a run id.
+    path = folder / f"{run_id}_{list_name}.json"
     path.write_text(
         json.dumps({"run_id": run_id, "list_name": list_name, "started_at": started_at}),
         encoding="utf-8",
@@ -93,7 +94,7 @@ def claimed_starts(out: Path, list_name: str) -> list[datetime]:
 def save_run(out: Path, run: dict[str, Any]) -> Path:
     folder = runs_dir(out)
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{run['run_id']}.json"
+    path = folder / f"{run['run_id']}_{run['list_name']}.json"
     path.write_text(json.dumps(run, indent=1, ensure_ascii=False), encoding="utf-8")
     return path
 

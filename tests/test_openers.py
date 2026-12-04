@@ -121,3 +121,18 @@ def test_write_openers_marks_failures_in_the_file(tmp_path):
     assert all(row["passes_rule_check"] == "yes" for row in rows)
     assert all(row["source"].startswith("https://generalmachines.ai") for row in rows)
     assert all(int(row["words"]) <= MAX_WORDS for row in rows)
+
+
+def test_a_www_domain_is_written_bare_and_passes_the_link_rule():
+    r = ranked_store({**ALL_PASS, 7: FAIL})
+    r.summary.domain = "www.brand.example.in"
+    o = build(r, pages=3)
+    assert o is not None and o.ok, o.problems
+    assert "www." not in o.text and "brand.example.in" in o.text
+
+
+def test_the_opener_states_the_real_run_count():
+    r = ranked_store({**ALL_PASS, 7: FAIL})
+    assert "ran it twice" in build(r, pages=3, runs=2).text
+    assert "ran it three times" in build(r, pages=3, runs=3).text
+    assert build(r, pages=3, runs=2).ok

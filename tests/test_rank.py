@@ -169,3 +169,12 @@ def test_write_top_writes_the_named_columns(tmp_path):
     assert rows[0]["coverage"] == "7/7"
     assert rows[0]["why_on_list"]
     assert rows[0]["url"].startswith("https://")
+
+
+def test_a_mindcase_undisclosed_stage_reads_as_an_undisclosed_round():
+    from agentscan.rank import why_on_list
+
+    s = summary({**ALL_PASS, 7: FAIL}, round_="Undisclosed", date="2026-10")
+    text = why_on_list(s, [7], pages=3)
+    assert text.startswith("Raised an undisclosed round in October 2026.")
+    assert "Raised Undisclosed" not in text

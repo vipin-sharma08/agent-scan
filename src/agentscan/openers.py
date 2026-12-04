@@ -65,20 +65,25 @@ def _lead_check(r: Ranked) -> int | None:
     return None
 
 
-def build(r: Ranked, pages: int) -> Opener | None:
+_RUN_WORDS = {1: "once", 2: "twice", 3: "three times"}
+
+
+def build(r: Ranked, pages: int, runs: int = 3) -> Opener | None:
     s = r.summary
     cid = _lead_check(r)
     if cid is None:
         return None
     agg = s.aggs[cid]
     domain = s.domain or s.row.url.split("//")[-1].strip("/")
+    domain = domain.removeprefix("www.")  # a bare domain is a name, "www." reads as a link
+    times = _RUN_WORDS.get(runs, f"{runs} times")
     if agg.final == BLOCKED:
         measured = (f"A plain shopping agent asking {domain} for a product page was refused, "
-                    f"three runs in a row.")
+                    f"{times} in a row.")
     else:
         from .rank import failure_count
         measured = (f"On {domain}, {failure_count(agg.latest_reason, pages)} "
-                    f"{FAILURE_CLAUSE[cid]}. We ran it three times, an hour apart.")
+                    f"{FAILURE_CLAUSE[cid]}. We ran it {times}, an hour apart.")
     text = " ".join([measured, NUMBER_CLAUSE[NUMBER_FOR[cid]], ASK])
     return check(Opener(brand=s.row.brand, domain=domain, check_id=cid, text=text,
                         words=len(text.split()), problems=[]), r)
@@ -114,13 +119,13 @@ def _from_our_own_scan(number: str, r: Ranked) -> bool:
     haystack = " ".join(filter(None, [
         r.why_on_list,
         *(a.latest_reason or "" for a in r.summary.aggs.values()),
-        "three 3",  # "three times", "three runs": the run count, which is our own method
+        "once twice three 3",  # the run count, which is our own method
     ]))
     return number in _NUMBER.findall(haystack)
 
 
-def write_openers(ranked: list[Ranked], path: Path, pages: int) -> tuple[int, list[Opener]]:
-    openers = [o for r in ranked if (o := build(r, pages)) is not None]
+def write_openers(ranked: list[Ranked], path: Path, pages: int, runs: int = 3) -> tuple[int, list[Opener]]:
+    openers = [o for r in ranked if (o := build(r, pages, runs)) is not None]
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)

@@ -12,7 +12,7 @@ It runs 9 checks on each store:
 | 4 | Stock stated | In stock or sold out is stated in schema or in words. |
 | 5 | Variants readable | Each size or colour states if it is available (schema offers, or options marked in the markup). |
 | 6 | Shipping and returns | Returns page gives a number of days and shipping page gives a cost or a delivery time, as text. With no shipping or returns link, it reads up to 2 FAQ, Terms or Legal pages, where the number must sit near a shipping or return word. |
-| 7 | Listing facts | More than half of the product cards on a search or listing page show price and stock or sizes. A price alone is not enough: an agent cannot tell if your size is in stock. |
+| 7 | Listing facts | More than half of the product cards on a search or listing page show price and stock or sizes. A price alone is not enough: an agent cannot tell if your size is in stock. Stock or sizes written as card attributes (`data-available`, `data-sizes-available`) count. A `class="hidden"` "Sold out" label that sits in every card does not. |
 | 8 | Phone-OTP signal | A known phone-code checkout widget is in the page. A signal, never scored. |
 | 9 | Agent protocol (UCP) | The store publishes a Universal Commerce Protocol profile at /.well-known/ucp, so agents can find its checkout API. A signal, never scored. |
 
@@ -28,7 +28,7 @@ Each result is pass, fail, unknown or blocked, with the URL, the HTTP status and
   - on the home page, the result is **blocked**;
   - on any other page, the result is **unknown**. A 429 on the fifth page measures how many pages we asked for. A real agent reading 1 to 3 pages would rarely hit it.
 - A real refusal (a Cloudflare challenge, a 403) is **blocked** wherever it happens.
-- It samples 3 product pages (skipping gift cards and bundles). A product check passes if 2 of 3 pages pass. It needs at least 2 pages it could judge; with fewer, the result is unknown.
+- It samples 3 product pages (skipping gift cards, bundles and blog posts about products). A product check passes if 2 of 3 pages pass. It needs at least 2 pages it could judge; with fewer, the result is unknown.
 
 ## Set up
 

@@ -441,9 +441,10 @@ def check_variants(snap: Snapshot) -> CheckResult:
 
 # ---------- 6. Shipping and returns stated ----------
 
-_DAYS = re.compile(r"\b\d{1,3}(?:\s*(?:-|–|to)\s*\d{1,3})?\s*(?:calendar\s+|business\s+|working\s+)?days?\b", re.IGNORECASE)
+# "[\s-]*" so "a 15-day return policy" counts, not only "15 days".
+_DAYS = re.compile(r"\b\d{1,3}(?:\s*(?:-|–|to)\s*\d{1,3})?[\s-]*(?:calendar\s+|business\s+|working\s+)?days?\b", re.IGNORECASE)
 _TIME = re.compile(
-    r"\b\d{1,3}(?:\s*(?:-|–|to)\s*\d{1,3})?\s*(?:calendar\s+|business\s+|working\s+)?(?:days?|hours?|hrs)\b"
+    r"\b\d{1,3}(?:\s*(?:-|–|to)\s*\d{1,3})?[\s-]*(?:calendar\s+|business\s+|working\s+)?(?:days?|hours?|hrs)\b"
     r"|\b(?:same|next)[\s-]day\b|\bovernight\b",
     re.IGNORECASE,
 )
@@ -587,10 +588,53 @@ def listing_cards(html: str, base: str, limit: int = config.LISTING_CARD_LIMIT) 
             if keys_in(parent) - {u.path}:
                 break
             node = parent
-        cards[u.path] = " ".join(node.text(separator=" ", strip=True).split())
+        cards[u.path] = " ".join((_card_text(node) + _card_attr_facts(node)).split())
         if len(cards) >= limit:
             break
     return list(cards.values())
+
+
+def _is_class_hidden(n) -> bool:
+    """class="hidden" with no responsive prefix (Tailwind's "hidden md:block" shows on desktop)."""
+    tokens = (n.attributes.get("class") or "").split() if n.attributes else []
+    return "hidden" in tokens and not any(":" in t for t in tokens)
+
+
+def _card_text(node) -> str:
+    """Card text without class="hidden" labels. Shopify themes put a hidden "Sold out" label in
+    every card and show it only when the item sells out, so it does not state stock."""
+    hidden = [n.text(separator=" ", strip=True) for n in node.css("[class]") if _is_class_hidden(n)]
+    text = node.text(separator=" ", strip=True)
+    for h in hidden:
+        if h:
+            text = text.replace(h, " ", 1)
+    return text
+
+
+_CARD_STOCK_ATTRS = ("data-available", "data-availability", "data-in-stock", "data-instock", "data-stock")
+_CARD_SIZE_ATTRS = ("data-sizes-available", "data-sizes", "data-variant-sizes")
+
+
+def _card_attr_facts(node) -> str:
+    """Stock and sizes a card states in its own attributes, written out as words.
+
+    Some themes put them on the card element, e.g. <product-card data-available="true"
+    data-sizes-available=",S,M,L,">. A plain agent reading the HTML can read these.
+    """
+    out: list[str] = []
+    for n in [node, *node.css("*")]:
+        attrs = n.attributes or {}
+        for a in _CARD_STOCK_ATTRS:
+            v = (attrs.get(a) or "").strip().lower()
+            if v in ("true", "1", "yes", "instock", "in stock"):
+                out.append("in stock")
+            elif v in ("false", "0", "no", "outofstock", "out of stock"):
+                out.append("out of stock")
+        for a in _CARD_SIZE_ATTRS:
+            sizes = [x.strip() for x in re.split(r"[,|/]", attrs.get(a) or "") if x.strip()]
+            if len(sizes) >= 2:
+                out.append("sizes " + " ".join(sizes))
+    return (" " + " ".join(dict.fromkeys(out))) if out else ""
 
 
 _BEHIND_CLICK = re.compile(r"select\s+(?:a\s+)?size|choose\s+(?:a\s+)?(?:size|option)|\badd\b|quick\s*(?:add|view|shop)",

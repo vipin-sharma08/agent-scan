@@ -13,7 +13,9 @@ from .htmlx import Link
 _SKIP = re.compile(config.SKIP_PRODUCT_RE, re.IGNORECASE)
 _SIZE_OPTION = re.compile(r"size|colou?r|shade|fit|variant|weight|flavou?r|pack", re.IGNORECASE)
 # Wix uses /product-page/<slug>; Shopify /products/<handle>; others /p/, /item/, /shop/<cat>/<slug>.
-_PRODUCT_PATH = re.compile(r"/(?:products?|product-page|p|item|shop/[^/]+)/[^/?#]+", re.IGNORECASE)
+_PRODUCT_PATH = re.compile(r"/(?:products?|product-page|p|item|shop/[^/]+)/[^/?#]+|/[^/?#]+/dp/?$", re.IGNORECASE)
+# A blog post about a product (/blog/product/<post>) is not a product page. Seen on a pilot store, 4 Dec 2026.
+_NOT_PRODUCT_DIR = re.compile(r"/(?:blogs?|news|articles?|journal|stories|magazine|press)/", re.IGNORECASE)
 _STOP_WORDS = {
     "with", "from", "that", "this", "your", "pack", "combo", "free", "men", "women", "for", "and", "the",
     "set", "new", "best", "plus", "size", "oil", "spf",
@@ -84,7 +86,7 @@ def parse_sitemap(xml: str) -> tuple[list[str], list[str]]:
 
 def looks_like_product_url(url: str) -> bool:
     path = urlsplit(url).path
-    return bool(_PRODUCT_PATH.search(path)) and not is_skipped(path)
+    return bool(_PRODUCT_PATH.search(path)) and not is_skipped(path) and not _NOT_PRODUCT_DIR.search(path)
 
 
 def pick_child_sitemaps(children: list[str], limit: int = 2) -> list[str]:

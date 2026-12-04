@@ -79,7 +79,9 @@ def month_of(date_text: str) -> str:
 def why_on_list(summary: StoreSummary, failed: list[int], pages: int) -> str:
     """Built by rule, never written by hand or by a model, so every claim traces to a run."""
     row = summary.row
-    parts = [f"Raised {row.round or 'an undisclosed round'} in {month_of(row.round_date)}."]
+    # Mindcase writes "Undisclosed" as the stage when the round type is not public.
+    stage = row.round if row.round and row.round.strip().lower() != "undisclosed" else "an undisclosed round"
+    parts = [f"Raised {stage} in {month_of(row.round_date)}."]
     worst = next((c for c in (7, 3, 4, 5, 2, 6, 1) if c in failed), None)
     if worst is None:
         parts.append("No check failed in 2 of 3 runs.")

@@ -59,3 +59,21 @@ def test_a_damaged_claim_file_is_ignored_not_fatal(tmp_path):
     (tmp_path / "runs" / "started").mkdir(parents=True)
     (tmp_path / "runs" / "started" / "bad.json").write_text("{not json", encoding="utf-8")
     assert seconds_since_last_run(tmp_path, "pilot") is None
+
+
+def test_two_lists_started_in_the_same_second_keep_both_runs_and_both_claims(tmp_path):
+    # Pilot and leads launched together on 4 Dec 2026 got the same run id. With the id alone
+    # as the file name, the leads claim was overwritten (so a second leads run slipped past the
+    # gap rule) and the leads result would have overwritten pilot run 1.
+    from agentscan.runs import load_runs
+
+    rid = "20261204T152944Z"
+    claim_run(tmp_path, "pilot", rid, _iso(5))
+    claim_run(tmp_path, "leads", rid, _iso(5))
+    assert not gap_ok(tmp_path, "pilot")[0]
+    assert not gap_ok(tmp_path, "leads")[0], "the leads claim must survive the pilot claim"
+
+    _finished_run(tmp_path, "pilot", rid, 5)
+    _finished_run(tmp_path, "leads", rid, 5)
+    assert len(load_runs(tmp_path, "pilot")) == 1
+    assert len(load_runs(tmp_path, "leads")) == 1
