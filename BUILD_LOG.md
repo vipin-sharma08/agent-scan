@@ -280,3 +280,12 @@ run 3, deep runs 2 and 3.
 - Openers bug: a domain with "www." read as a link, so 8 of 20 openers were marked NO. The opener now writes the
   bare domain. It also said "three times" with 2 runs saved; it now states the real count. 2 tests added.
 - Run 3 of pilot and leads is scheduled for 01:34 (out/finish_v2.sh), then every output is rebuilt.
+
+## 5 Dec 2026: run 3 and cleanup
+
+- Run 3 of pilot and leads finished at 01:58. All results now use 3 runs (fail = failed in 2 of 3).
+- Check 7 now fails on 37 of 41 judged stores (was 32 of 36 with 2 runs). Other checks unchanged.
+- Agreement with Claude's hand check: 73 of 76 (96%). Left: Brand 03 and Brand 07 on check 6, Brand 04 on check 7.
+- Repo cleanup for review: README cut to one page, STATUS.md and HANDOFF.md removed (their content is here and in
+  the README), the 3-store domain test report removed, the wrong company name in outreach/sequence.md fixed.
+- The README said the stores raised "since September 2024". The lists run June to November 2026. Fixed.

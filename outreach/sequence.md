@@ -1,6 +1,6 @@
 # Cold email sequence
 
-Three emails, as Machine Commerce would send them once StoreScore launches. Written to be
+Three emails, as General Machines might send them once StoreScore launches. Written to be
 sent by a person who has read the store's own scan output first.
 
 Rules this sequence follows:
